@@ -19,9 +19,9 @@ header{display:flex;align-items:flex-end;gap:8px;margin:8px 0 16px;padding:6px 4
 header div{flex:1;min-width:0}
 header small{display:block;font-size:14px;font-weight:700;color:var(--leaf);letter-spacing:1px}
 header h1{margin:0;font-size:27px;line-height:1.35}
-header p{margin:0;font-size:14px;color:var(--sub)}
+header p{margin:0;font-size:14px;color:var(--sub);white-space:nowrap}
 header .pals{display:flex;align-items:flex-end;gap:0;margin-bottom:-15px}
-header .pals svg,header .pals img{width:auto;height:52px}
+header .pals svg,header .pals img{width:auto;height:40px}
 
 h2{font-size:18px;margin:0 0 10px}
 h3{font-size:14px;color:var(--leaf);font-weight:700;margin:18px 4px 6px}
@@ -123,9 +123,9 @@ dialog::backdrop{background:rgba(80,60,40,.35)}
 .runner{position:absolute;inset:0;animation:spin var(--lap,1.7s) linear infinite}
 .rider{position:absolute;left:50%;transform:translateX(-50%)}
 .rider svg,.rider img{display:block;height:100%;width:auto}
-.rider.dog{top:-3px;height:74px;animation:hop .22s ease-in-out infinite alternate}
-.rider.crane{top:-46px;height:84px;animation:flap .5s ease-in-out infinite alternate}
-.rider.note{top:-30px;height:auto;font-size:34px;line-height:1;font-weight:700;color:var(--accent);animation:jump .24s ease-out infinite alternate}
+.rider.dog{top:-2px;height:60px;animation:hop .22s ease-in-out infinite alternate}
+.rider.crane{top:-48px;height:78px;animation:flap .5s ease-in-out infinite alternate}
+.rider.note{top:-30px;height:auto;font-size:40px;line-height:1;font-weight:700;color:var(--accent);animation:jump .24s ease-out infinite alternate}
 .rider.note.b{color:var(--leaf);animation-delay:-.12s}
 .frames{position:relative;display:block;height:100%}
 .frames img+img{position:absolute;left:0;top:0}

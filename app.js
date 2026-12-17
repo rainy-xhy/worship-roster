@@ -328,7 +328,7 @@ function playShuffle(done) {
   }).join('');
   // 順時針繞圈：音符在最前面，薩摩耶追音符，白鶴在後面追薩摩耶（角度愈大愈前面）
   const lap = 1.7;
-  const at = deg => `animation-delay:-${(deg / 360 * lap).toFixed(3)}s`;
+  const at = deg => `animation-delay:-${((((deg % 360) + 360) % 360) / 360 * lap).toFixed(3)}s`;
   const riders = [[-48, 'crane', Art.flyCrane()], [0, 'dog', Art.runDog()], [46, 'note', '♪'], [78, 'note b', '♫']]
     .map(([deg, kind, html]) => `<div class="runner" style="--lap:${lap}s;${at(deg)}"><div class="rider ${kind}">${html}</div></div>`).join('');
   box.innerHTML = `<div class="world"><div class="planet">${faces}</div>${riders}</div>
