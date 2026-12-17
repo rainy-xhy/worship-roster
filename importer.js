@@ -73,7 +73,26 @@
     return { people: [...people.values()], problems };
   }
 
-  const api = { parseTable, guessColumns, parseGender, parseBackup, parseDates, readResponses };
+  // 解析團員從填寫頁傳回的訊息；可以一次貼很多則（含 LINE 的時間與暱稱）
+  function parseReplies(text) {
+    const people = new Map();
+    text.replace(/\r\n?/g, '\n').split('【青崇服事回覆】').slice(1).forEach(block => {
+      const body = block.split('【完】')[0];
+      const field = label => ((body.match(new RegExp('^\\s*' + label + '[：:](.*)$', 'm')) || [])[1] || '').trim();
+      const name = field('姓名');
+      const season = field('場次').match(/(\d{4})\/(\d{2})\/(\d{2})~(\d{4})\/(\d{2})\/(\d{2})/);
+      if (!name || !season) return;
+      const note = ((body.match(/注意事項[：:]([\s\S]*)$/) || [])[1] || '').trim();
+      people.set(name, {
+        name, gender: parseGender(field('性別')), group: field('小組'), note,
+        backup: /補位/.test(field('服事方式')), datesText: field('可以的日期'),
+        start: `${season[1]}-${season[2]}-${season[3]}`, end: `${season[4]}-${season[5]}-${season[6]}`
+      });
+    });
+    return [...people.values()];
+  }
+
+  const api = { parseReplies, parseTable, guessColumns, parseGender, parseBackup, parseDates, readResponses };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Importer = api;
 })(this);

@@ -3,14 +3,14 @@
 (function (root) {
   const W = {
     short: 10000,      // 每少一人（低於最少人數 2 人）
-    never: 4000,       // 一般同工整季沒排到
-    neverBackup: 2200, // 補位同工整季沒排到（選項開啟時）
+    never: 4000,       // 整季沒排到
     sameGender: 1500,  // 整週同一性別
     consecutive: 600,  // 同一人連兩週
+    full: 450,         // 超過個人上限（可服事天數的約七成）
     third: 300,        // 沒湊到 3 人
-    backupUse: 120,    // 動用補位同工一次
-    over: 40,          // 超過平均次數（平方）
-    spread: 5          // 次數平方（讓次數分散）
+    fair: 250,         // 偏離平均次數（平方）
+    backupTie: 10,     // 條件相同時，正式同工優先
+    backupUse: 200     // 「缺人才用補位」模式下動用一次
   };
   const TARGET = 3, MIN = 2;
 
@@ -24,9 +24,32 @@
     };
   }
 
+  // 一個人合理的次數上限：只有 1、2 天就都可以排；天數多的不全排，也不算連週排法
+  function limit(dates, m) {
+    let days = 0, apart = 0, last = -2;
+    dates.forEach((d, w) => {
+      if (!m.dates.includes(d)) return;
+      days++;
+      if (w - last > 1) { apart++; last = w; }
+    });
+    return days <= 2 ? days : Math.min(apart, Math.ceil(days * 0.7));
+  }
+
+  // 平均目標：把名額平分給大家，上限低的人拿到自己的上限，剩下的再分給其他人
+  function targets(dates, members, balanceBackup) {
+    const caps = members.map(m => (m.backup && !balanceBackup ? 0 : limit(dates, m)));
+    const slots = Math.min(dates.length * 3, caps.reduce((a, b) => a + b, 0));
+    let lo = 0, hi = dates.length;
+    for (let k = 0; k < 40; k++) {
+      const mid = (lo + hi) / 2;
+      if (caps.reduce((a, c) => a + Math.min(c, mid), 0) < slots) lo = mid; else hi = mid;
+    }
+    return caps.map(c => Math.min(c, hi));
+  }
+
   // dates: 排序好的日期；locked: { date: [id] } 這些週原封不動；before: 本季前一週服事的人
   // pinned: { date: [id] } 預先指定的人，一定保留，其餘名額照常自動排
-  function generate({ dates, members, locked = {}, pinned = {}, backupAtLeastOnce = true, before = [], seed = 1, iterations = 60000 }) {
+  function generate({ dates, members, locked = {}, pinned = {}, backupAtLeastOnce = true, before = [], seed = 1, iterations = 120000 }) {
     const n = members.length, weeks = dates.length;
     const index = new Map(members.map((m, i) => [m.id, i]));
     const avail = dates.map(d => members.map((m, i) => (m.dates.includes(d) ? i : -1)).filter(i => i >= 0));
@@ -34,8 +57,8 @@
     const fixed = dates.map(d => (pinned[d] || []).map(id => index.get(id)).filter(i => i !== undefined));
     const start = () => dates.map((d, w) => isLocked[w] ? locked[d].map(id => index.get(id)).filter(i => i !== undefined) : fixed[w].slice());
     const free = dates.map((_, w) => w).filter(w => !isLocked[w] && avail[w].length);
-    const regulars = members.filter(m => !m.backup && m.dates.some(d => dates.includes(d))).length;
-    const ideal = Math.ceil((weeks * TARGET) / Math.max(1, regulars));
+    const cap = members.map(m => limit(dates, m));
+    const goal = targets(dates, members, backupAtLeastOnce);
 
     function weekCost(s, w) {
       let c = 0;
@@ -55,11 +78,13 @@
         if (on) { count++; if (prev) c += W.consecutive; }
         prev = on;
       }
-      if (count === 0 && m.dates.some(d => dates.includes(d))) {
-        c += m.backup ? (backupAtLeastOnce ? W.neverBackup : 0) : W.never;
+      const onlyWhenShort = m.backup && !backupAtLeastOnce;
+      if (count === 0 && !onlyWhenShort && m.dates.some(d => dates.includes(d))) c += W.never;
+      if (onlyWhenShort) c += W.backupUse * count + 20 * count * count;
+      else {
+        c += W.fair * (count - goal[i]) ** 2 + W.full * Math.max(0, count - cap[i]);
+        if (m.backup) c += W.backupTie * count;
       }
-      if (m.backup) c += W.backupUse * count;
-      c += W.spread * count * count + W.over * Math.max(0, count - ideal) ** 2;
       return c;
     }
 
@@ -171,7 +196,7 @@
     return out;
   }
 
-  const api = { generate, substitutes, weekWarnings, countServices, distance };
+  const api = { limit, generate, substitutes, weekWarnings, countServices, distance };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Scheduler = api;
 })(this);

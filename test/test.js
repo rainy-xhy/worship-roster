@@ -1,6 +1,7 @@
 const assert = require('assert');
 const S = require('../scheduler.js');
 const I = require('../importer.js');
+const D = require('../demo.js');
 
 const dates = [];
 for (let d = new Date(Date.UTC(2027, 0, 2)); dates.length < 13; d.setUTCDate(d.getUTCDate() + 7)) dates.push(d.toISOString().slice(0, 10));
@@ -99,5 +100,25 @@ for (let seed = 1; seed <= 10; seed++) {
 {
   const s = S.generate({ dates: at(0), members: [P('x', 'M', [])], pinned: { [dates[0]]: ['x'] } });
   assert.deepStrictEqual(s[dates[0]], ['x']);
+}
+// 次數平均：補位跟大家一樣，天數多的人不會每一天都被排
+for (let seed = 1; seed <= 20; seed++) {
+  const ms = D.members(dates), s = S.generate({ dates, members: ms, seed });
+  const { count, warns } = stats(s, ms);
+  const flex = ms.filter(m => m.dates.length >= 6);
+  const n = flex.map(m => count[m.id]);
+  assert.deepStrictEqual(warns, [], 'seed ' + seed + ' ' + warns);
+  assert(Math.max(...n) - Math.min(...n) <= 1, 'seed ' + seed + ' ' + flex.map(m => m.name + count[m.id]));
+  flex.forEach(m => assert(count[m.id] < m.dates.length, m.name + ' 全部天數都被排'));
+  if (seed === 1) console.log(ms.map(m => `${m.name}${m.backup ? '(補)' : ''} ${count[m.id]}/${m.dates.length}`).join('  '), '人數', dates.map(d => s[d].length).join(''));
+}
+// 團員回覆訊息（含 LINE 複製出來的雜訊、多行注意事項、重填）
+{
+  const one = (name, days, extra = '') => `14:02 ${name} 【青崇服事回覆】\n場次：2027/01/02~2027/03/27\n姓名：${name}\n性別：女\n小組：路得小組\n服事方式：只補位\n可以的日期：${days}\n注意事項：${extra}\n【完】\n`;
+  const r = I.parseReplies('2026/12/20（日）\n' + one('小美', '1/2') + one('小美', '1/9、1/16', '第一行\n第二行') + '15:00 別人 收到！');
+  assert.strictEqual(r.length, 1);
+  assert.strictEqual(r[0].note, '第一行\n第二行');
+  assert.strictEqual(r[0].backup, true);
+  assert.deepStrictEqual(I.parseDates(r[0].datesText, dates).dates, at(1, 2));
 }
 console.log('全部通過');
