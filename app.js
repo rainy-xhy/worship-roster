@@ -8,9 +8,9 @@ const fromIso = s => { const [y, m, d] = s.split('-').map(Number); return new Da
 const md = s => { const d = fromIso(s); return `${d.getMonth() + 1}/${d.getDate()}`; };
 const shift = (s, days) => { const d = fromIso(s); d.setDate(d.getDate() + days); return iso(d); };
 
-function sundays(start, end) {
+function saturdays(start, end) {
   const out = [], d = fromIso(start), last = fromIso(end);
-  d.setDate(d.getDate() + (7 - d.getDay()) % 7);
+  d.setDate(d.getDate() + (6 - d.getDay() + 7) % 7); // 青崇在星期六
   while (d <= last && out.length < 60) { out.push(iso(d)); d.setDate(d.getDate() + 7); }
   return out;
 }
@@ -21,13 +21,29 @@ function defaultState() {
   const start = iso(new Date(now.getFullYear(), q * 3, 1));
   const end = iso(new Date(now.getFullYear(), q * 3 + 3, 0));
   // schedule 是本季；history 是以前各季
-  return { start, end, dates: sundays(start, end), members: [], schedule: {}, history: {}, locked: {}, backupOnce: true, seed: 1 };
+  return { start, end, dates: saturdays(start, end), members: [], schedule: {}, history: {}, locked: {}, pinned: {}, events: {}, generated: false, day: 6, backupOnce: true, seed: 1 };
 }
 
 let state = defaultState();
-try { const saved = JSON.parse(localStorage.getItem(KEY)); if (saved) state = Object.assign(state, saved); } catch (e) { console.error(e); }
+// 舊版資料是以週日排的，整批往前一天改成週六
+function upgrade(saved) {
+  if (saved.day !== 6) {
+    const move = d => fromIso(d).getDay() === 0 ? shift(d, -1) : d;
+    const moveKeys = o => Object.fromEntries(Object.entries(o || {}).map(([d, v]) => [move(d), v]));
+    saved.dates = (saved.dates || []).map(move);
+    ['schedule', 'history', 'locked'].forEach(k => { saved[k] = moveKeys(saved[k]); });
+    (saved.members || []).forEach(m => { m.dates = m.dates.map(move); });
+    saved.generated = Object.values(saved.schedule).some(t => t.length);
+    saved.day = 6;
+  }
+  return Object.assign(defaultState(), saved);
+}
+try { const saved = JSON.parse(localStorage.getItem(KEY)); if (saved) state = upgrade(saved); } catch (e) { console.error(e); }
 let tab = state.members.length ? 'table' : 'data';
 let importRows = null;
+let importFile = '';
+let preset = null;
+let animate = true;
 let query = '';
 let draft = null;
 
@@ -37,7 +53,7 @@ function save() {
 }
 const member = id => state.members.find(m => m.id === id);
 const newId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-const hasSchedule = () => state.dates.some(d => (state.schedule[d] || []).length);
+const isPinned = (d, id) => (state.pinned[d] || []).includes(id);
 const before = () => state.dates.length ? state.history[shift(state.dates[0], -7)] || [] : [];
 const subsFor = d => Scheduler.substitutes(state.schedule, state.dates, state.members, d, before());
 
@@ -65,30 +81,32 @@ const ICONS = {
 function render() {
   $('#nav').innerHTML = [['table', '服事表'], ['people', '人員'], ['data', '設定']]
     .map(([k, t]) => `<button data-act="tab" data-v="${k}" class="${tab === k ? 'on' : ''}"><svg viewBox="0 0 24 24">${ICONS[k]}</svg>${t}</button>`).join('');
+  $('#main').className = animate ? 'enter' : '';
+  animate = false;
   $('#main').innerHTML = { table: viewTable, people: viewPeople, data: viewData }[tab]();
 }
 
-const head = (title, sub) => `<header><h1>${title}</h1><p>${sub}</p></header>`;
+const head = (title, sub) => `<header><small>青崇敬拜團</small><h1>${title}</h1><p>${sub}</p></header>`;
 const season = () => state.dates.length ? `${state.start.slice(0, 4)} 年 ${md(state.dates[0])} – ${md(state.dates[state.dates.length - 1])}・${state.dates.length} 週` : '尚未設定日期';
 const avatar = m => `<span class="avatar ${m.gender}">${esc([...m.name].slice(-1)[0] || '?')}</span>`;
 
 function viewTable() {
-  let h = head('服事表', season());
+  let h = head('vocal 服事表', season());
   if (!state.members.length) return h + `<div class="card"><h2>還沒有人員</h2>
     <p class="sub">可以先載入示範資料試用，或到「設定」匯入表單回覆。</p>
     <button class="btn primary" data-act="demo">載入示範資料</button>
     <button class="btn" data-act="tab" data-v="data">匯入表單回覆</button></div>`;
 
   h += `<div class="card"><div class="row">
-    <button class="btn primary grow" data-act="generate">${hasSchedule() ? '重新排班' : '開始排班'}</button>
-    ${hasSchedule() ? '<button class="btn grow" data-act="share">分享</button>' : ''}</div>
-    <div class="sub stack">點人名可換人，鎖定的週次重新排班時不會變。</div></div>`;
-  if (!hasSchedule()) return h;
+    <button class="btn primary grow" data-act="generate">${state.generated ? '重新排班' : '開始排班'}</button>
+    ${state.generated ? '<button class="btn grow" data-act="share">分享</button>' : ''}</div>
+    <button class="btn stack" data-act="preset">📌 提前設定服事表</button>
+    <div class="sub stack">指定的人（📌）排班時一定保留；鎖定的週次整週不變。點人名可換人。</div></div>`;
 
   const count = Scheduler.countServices(state.schedule, state.dates);
   const max = Math.max(1, ...Object.values(count));
   const zero = state.members.filter(m => !count[m.id]);
-  h += `<div class="card"><details><summary style="padding:0">本季次數統計 ▾</summary>${[...state.members]
+  if (state.generated) h += `<div class="card"><details><summary style="padding:0">本季次數統計 ▾</summary>${[...state.members]
     .sort((a, b) => (count[b.id] || 0) - (count[a.id] || 0))
     .map(m => `<div class="bar"><span class="n">${esc(m.name)}</span><span class="track"><span class="fill" style="width:${(count[m.id] || 0) / max * 100}%"></span></span><b>${count[m.id] || 0}</b></div>`).join('')}</details>
     ${zero.length ? `<div class="warn">還沒排到：${zero.map(m => esc(m.name) + (m.dates.some(d => state.dates.includes(d)) ? (m.backup ? '（補位）' : '') : '（沒有可服事日期）')).join('、')}</div>` : ''}</div>`;
@@ -101,13 +119,14 @@ function viewTable() {
     const subs = subsFor(d);
     const pill = (s, i) => `<button class="pill" data-act="useSub" data-date="${d}" data-id="${s.member.id}"><i class="${s.member.gender}">${i + 1}</i>${esc(s.member.name)}${s.member.backup ? ' <span class="sub">補</span>' : ''}${s.distance === 1 ? ' <span class="sub">連週</span>' : ''}</button>`;
     h += `<div class="card week ${d === next ? 'next' : ''}">
-      <div class="week-head"><div class="grow"><span class="date">${md(d)}</span> <span class="sub">主日${d === next ? '・下一場' : ''}</span></div>
+      <div class="week-head"><span class="cal"><i>${fromIso(d).getMonth() + 1} 月</i><b>${fromIso(d).getDate()}</b></span>
+      <div class="grow"><span class="sub">週六青崇${d === next ? '・下一場' : ''}</span>${state.events[d] ? `<br><span class="event">${esc(state.events[d])}</span>` : ''}</div>
       <button class="mini ${state.locked[d] ? 'on' : ''}" data-act="lock" data-date="${d}">${state.locked[d] ? '已鎖定' : '鎖定'}</button></div>
       ${team.map(m => `<button class="member" data-act="edit" data-date="${d}" data-id="${m.id}">${avatar(m)}
-        <span class="grow"><span class="name">${esc(m.name)}</span><br><span class="sub">${G[m.gender]}${m.group ? '・' + esc(m.group) : ''}${m.backup ? '・補位' : ''}</span></span><span class="go">⇄</span></button>`).join('')}
+        <span class="grow"><span class="name">${esc(m.name)}</span><br><span class="sub">${G[m.gender]}${m.group ? '・' + esc(m.group) : ''}${m.backup ? '・補位' : ''}${isPinned(d, m.id) ? ' <span class="pin">📌 指定</span>' : ''}</span></span><span class="go">⇄</span></button>`).join('')}
       <button class="add" data-act="edit" data-date="${d}">＋ 加人</button>
-      ${warns.length ? `<div class="warn">${warns.map(esc).join('；')}</div>` : ''}
-      <div class="subs"><div class="sub" style="margin-bottom:8px">備用（依適合順序）</div>
+      ${warns.length && (state.generated || team.length) ? `<div class="warn">${warns.filter(w => state.generated || !/只有 1 人|沒有人|全部是/.test(w)).map(esc).join('；') || '排班時會自動補滿'}</div>` : ''}
+      <div class="subs" ${state.generated ? '' : 'hidden'}><div class="sub" style="margin-bottom:8px">備用（依適合順序）</div>
       <div class="row wrap">${subs.slice(0, 3).map(pill).join('') || '<span class="sub">沒有其他人填這天可以</span>'}</div>
       ${subs.length > 3 ? `<details><summary>其他 ${subs.length - 3} 位 ▾</summary><div class="row wrap">${subs.slice(3).map((s, i) => pill(s, i + 3)).join('')}</div></details>` : ''}</div>
     </div>`;
@@ -138,7 +157,7 @@ function viewPeople() {
 
 function viewData() {
   let h = head('設定', '日期、匯入與備份') + `
-  <div class="card"><h2>本季主日</h2>
+  <div class="card"><h2>本季青崇（週六）</h2>
     <label>開始</label><input type="date" id="start" value="${state.start}">
     <label>結束</label><input type="date" id="end" value="${state.end}">
     <button class="btn stack" data-act="setSeason">套用日期</button>
@@ -151,17 +170,22 @@ function viewData() {
       ① 姓名（簡答）<br>② 性別（單選：男／女）<br>③ 可以服事的日期（核取方塊，選項用「複製日期」貼上）<br>
       ④ 服事方式（單選：一般服事／只補位）<br>⑤ 小組、注意事項（簡答，選填）<br>
       填完後開啟回覆試算表，連標題列全選複製，貼到下面。</p></details>
-    <textarea id="paste" placeholder="把試算表內容貼在這裡"></textarea>
-    <label>或選 CSV 檔</label><input type="file" id="csv" accept=".csv,.tsv,.txt">
-    <button class="btn primary stack" data-act="readPaste">讀取</button>`;
+    <label class="btn primary file">📄 選擇 CSV 檔<input type="file" id="csv" accept=".csv,.tsv,.txt"></label>
+    <div class="filename">${importFile ? `已選擇：<b>${esc(importFile)}</b>` : '<span class="sub">尚未選擇檔案</span>'}</div>
+    <details><summary>或直接貼上試算表內容 ▾</summary>
+    <textarea id="paste" placeholder="把試算表內容（含標題列）貼在這裡"></textarea>
+    <button class="btn stack" data-act="readPaste">讀取貼上的內容</button></details>`;
   if (importRows) {
     const cols = Importer.guessColumns(importRows[0]);
     const select = (k, label, optional) => `<label>${label}</label><select id="col-${k}">
       <option value="-1">${optional ? '（沒有這欄）' : '請選擇'}</option>
       ${importRows[0].map((t, i) => `<option value="${i}" ${cols[k] === i ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
-    h += `<div class="warn">讀到 ${importRows.length - 1} 筆回覆，請確認欄位對應</div>
-      ${select('name', '姓名欄')}${select('gender', '性別欄')}${select('dates', '可服事日期欄')}${select('mode', '補位欄', true)}${select('group', '小組欄', true)}${select('note', '注意事項欄', true)}
-      <button class="btn primary stack" data-act="doImport">匯入</button>`;
+    const ready = cols.name >= 0 && cols.gender >= 0 && cols.dates >= 0;
+    const names = ready ? importRows.slice(1).map(r => (r[cols.name] || '').trim()).filter(Boolean) : [];
+    h += `<div class="${ready ? 'ok' : 'warn'}">${ready ? `✅ 讀到 ${names.length} 筆回覆：${esc(names.join('、'))}<br><b>按下面的「匯入」才會加進名單。</b>` : '認不出欄位，請手動選擇姓名、性別、日期欄'}</div>
+      <details ${ready ? '' : 'open'}><summary>欄位對應 ▾</summary>
+      ${select('name', '姓名欄')}${select('gender', '性別欄')}${select('dates', '可服事日期欄')}${select('mode', '補位欄', true)}${select('group', '小組欄', true)}${select('note', '注意事項欄', true)}</details>
+      <button class="btn primary stack" id="confirm-import" data-act="doImport">匯入</button>`;
   }
   return h + `</div>
   <div class="card"><h2>排班設定</h2>
@@ -170,7 +194,7 @@ function viewData() {
   <div class="card"><h2>資料</h2><p class="sub">資料只存在這支手機，建議每季排完備份一次。</p>
     <button class="btn" data-act="demo">載入示範資料</button>
     <button class="btn" data-act="backup">匯出備份檔</button>
-    <label>還原備份</label><input type="file" id="restore" accept=".json">
+    <label class="btn file stack">還原備份<input type="file" id="restore" accept=".json"></label>
     <button class="btn danger stack" data-act="reset">清除全部資料</button></div>`;
 }
 
@@ -198,7 +222,26 @@ function editSlot(date, oldId) {
     ${oldId && member(oldId).note ? `<div class="warn">${esc(member(oldId).name)}：${esc(member(oldId).note)}</div>` : ''}
     ${subsFor(date).map(s => option(s.member, `本季 ${s.count} 次${s.distance === 1 ? '・鄰週有服事' : ''}${s.member.note ? '・' + esc(s.member.note) : ''}`)).join('') || '<p class="sub">沒有其他人填這天可以</p>'}
     ${others.length ? `<details><summary>表單填這天不行的人 ▾</summary>${others.map(m => option(m, '這天不行')).join('')}</details>` : ''}
+    ${oldId ? `<button class="btn stack" data-act="togglePin" data-date="${date}" data-id="${oldId}">${isPinned(date, oldId) ? '取消指定' : '📌 指定（重排時保留）'}</button>` : ''}
     ${oldId ? `<button class="btn danger stack" data-act="remove" data-date="${date}" data-id="${oldId}">移除（不換人）</button>` : ''}`);
+}
+
+function openPreset(date, scroll = 0) {
+  preset = { date, ids: (state.pinned[date] || []).slice(), only: !!state.locked[date] };
+  const near = [shift(date, -7), shift(date, 7)];
+  openSheet('提前設定服事表', `
+    <label>哪一週</label><div class="days">${state.dates.map(d => `<button class="${d === date ? 'on' : ''}" data-act="presetWeek" data-date="${d}">${md(d)}${(state.pinned[d] || []).length ? ' 📌' : ''}</button>`).join('')}</div>
+    <label>活動名稱（選填）</label><input id="pevent" value="${esc(state.events[date] || '')}" placeholder="例如：聖誕特會" autocomplete="off">
+    <label>${md(date)} 指定誰服事</label>
+    <div class="pick">${state.members.map(m => {
+      const notes = [!m.dates.includes(date) ? '表單填不行' : '', near.some(d => (state.schedule[d] || []).includes(m.id)) ? '鄰週有服事' : ''].filter(Boolean).join('・');
+      return `<button class="${preset.ids.includes(m.id) ? 'on' : ''}" data-act="presetPick" data-id="${m.id}">${avatar(m)}<span>${esc(m.name)}<span class="sub">${notes || '可以服事'}</span></span></button>`;
+    }).join('')}</div>
+    <label>其餘名額</label><div class="seg">
+      <button data-act="presetOnly" data-v="" class="${preset.only ? '' : 'on'}">自動補滿</button>
+      <button data-act="presetOnly" data-v="1" class="${preset.only ? 'on' : ''}">就這些人</button></div>
+    <button class="btn primary stack" data-act="presetSave">儲存這一週</button>`);
+  $('#sheet').scrollTop = scroll;
 }
 
 function editPerson() {
@@ -229,11 +272,29 @@ function editPerson() {
     '<button class="mini on" data-act="savePerson">儲存</button>');
 }
 
+// 排班動畫：名字快速輪轉約 1.7 秒
+function playShuffle(done) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return done();
+  const box = document.createElement('div');
+  box.className = 'loading';
+  box.innerHTML = '<div class="orbit"><span class="note">♪</span><span class="note">♫</span><span class="note">♬</span><span class="slot"></span></div><p>排班中…</p><div class="progress"><span></span></div>';
+  document.body.append(box);
+  const slot = box.querySelector('.slot');
+  let k = 0;
+  const spin = () => {
+    const m = state.members[k++ % state.members.length];
+    if (m) { slot.className = 'slot ' + m.gender; slot.textContent = [...m.name].slice(-2).join(''); }
+  };
+  spin();
+  const timer = setInterval(spin, 110);
+  setTimeout(() => { clearInterval(timer); box.remove(); done(); }, 1700);
+}
+
 function scheduleText() {
-  return 'Vocal 服事表\n' + state.dates.map(d => {
+  return '青崇敬拜團 vocal 服事表\n' + state.dates.map(d => {
     const names = (state.schedule[d] || []).map(member).filter(Boolean).map(m => m.name);
     const subs = subsFor(d).slice(0, 3).map(s => s.member.name);
-    return `\n${md(d)}（日）\n服事：${names.join('、') || '（未定）'}\n備用：${subs.join('、') || '無'}`;
+    return `\n${md(d)}（六）${state.events[d] ? '・' + state.events[d] : ''}\n服事：${names.join('、') || '（未定）'}\n備用：${subs.join('、') || '無'}`;
   }).join('\n');
 }
 
@@ -243,8 +304,9 @@ async function copy(text) {
 }
 
 const actions = {
-  tab: e => { tab = e.v; render(); window.scrollTo(0, 0); },
+  tab: e => { tab = e.v; animate = true; render(); window.scrollTo(0, 0); },
   close: closeSheet,
+  goTable() { closeSheet(); actions.tab({ v: 'table' }); },
   demo() {
     if (state.members.length && !confirm('示範資料會取代目前所有人員和服事表。確定？')) return;
     state = defaultState();
@@ -255,14 +317,16 @@ const actions = {
     save(); tab = 'table'; render(); toast('已載入示範資料');
   },
   generate() {
-    if (hasSchedule()) {
-      if (!confirm('重新排班會蓋掉沒有鎖定的週次（包含手動調整）。確定？')) return;
+    if (state.generated) {
+      if (!confirm('重新排班會蓋掉沒有鎖定的週次（手動調整會消失，📌 指定的人保留）。確定？')) return;
       state.seed++;
     }
     const locked = {};
     state.dates.forEach(d => { if (state.locked[d]) locked[d] = state.schedule[d] || []; });
-    state.schedule = Scheduler.generate({ dates: state.dates, members: state.members, locked, before: before(), backupAtLeastOnce: state.backupOnce, seed: state.seed });
-    save(); render(); toast('排好了');
+    state.schedule = Scheduler.generate({ dates: state.dates, members: state.members, locked, pinned: state.pinned, before: before(), backupAtLeastOnce: state.backupOnce, seed: state.seed });
+    state.generated = true;
+    save();
+    playShuffle(() => { animate = true; render(); toast('排好了！'); });
   },
   async share() {
     const text = scheduleText();
@@ -275,9 +339,46 @@ const actions = {
     const team = (state.schedule[date] || []).slice();
     const k = team.indexOf(old);
     if (k >= 0) team[k] = id; else team.push(id);
-    state.schedule[date] = team; save(); closeSheet(); render();
+    state.schedule[date] = team;
+    // 排班前手動加的人視為指定；指定的人被換掉時，由替換者接手
+    if (!state.generated || isPinned(date, old)) state.pinned[date] = (state.pinned[date] || []).filter(x => x !== old && x !== id).concat(id);
+    save(); closeSheet(); render();
   },
-  remove({ date, id }) { state.schedule[date] = state.schedule[date].filter(x => x !== id); save(); closeSheet(); render(); },
+  remove({ date, id }) {
+    state.schedule[date] = state.schedule[date].filter(x => x !== id);
+    state.pinned[date] = (state.pinned[date] || []).filter(x => x !== id);
+    save(); closeSheet(); render();
+  },
+  togglePin({ date, id }) {
+    state.pinned[date] = isPinned(date, id) ? state.pinned[date].filter(x => x !== id) : (state.pinned[date] || []).concat(id);
+    save(); closeSheet(); render();
+  },
+  preset() {
+    const today = iso(new Date());
+    openPreset(state.dates.find(d => d >= today) || state.dates[0]);
+  },
+  presetWeek({ date }) { openPreset(date, $('#sheet').scrollTop); },
+  presetPick({ id }, btn) {
+    const i = preset.ids.indexOf(id);
+    if (i >= 0) preset.ids.splice(i, 1); else preset.ids.push(id);
+    btn.classList.toggle('on');
+  },
+  presetOnly({ v }, btn) {
+    preset.only = !!v;
+    [...btn.parentNode.children].forEach(b => b.classList.toggle('on', b === btn));
+  },
+  presetSave() {
+    const { date, ids, only } = preset;
+    const event = $('#pevent').value.trim();
+    const old = state.pinned[date] || [];
+    const others = (state.schedule[date] || []).filter(x => !ids.includes(x) && !old.includes(x));
+    state.pinned[date] = ids.slice();
+    state.schedule[date] = only || !state.generated ? ids.slice() : ids.concat(others.slice(0, Math.max(0, 3 - ids.length)));
+    state.locked[date] = only;
+    if (event) state.events[date] = event; else delete state.events[date];
+    save(); closeSheet(); render();
+    toast(state.generated ? `${md(date)} 已設定，建議重新排班` : `${md(date)} 已設定`);
+  },
   useSub({ date, id }) {
     const m = member(id);
     const team = (state.schedule[date] || []).map(member).filter(Boolean);
@@ -316,14 +417,14 @@ const actions = {
   deletePerson() {
     if (!confirm(`刪除 ${draft.name}？服事表和歷史紀錄裡的名字也會拿掉。只是暫停服事的話，建議改成「全不選」日期。`)) return;
     state.members = state.members.filter(m => m.id !== draft.id);
-    [state.schedule, state.history].forEach(o => Object.keys(o).forEach(d => { o[d] = o[d].filter(x => x !== draft.id); }));
+    [state.schedule, state.history, state.pinned].forEach(o => Object.keys(o).forEach(d => { o[d] = o[d].filter(x => x !== draft.id); }));
     save(); closeSheet(); render();
   },
   setSeason() {
     const start = $('#start').value, end = $('#end').value;
     if (!start || !end || start > end) return alert('日期範圍不正確');
-    const dates = sundays(start, end);
-    if (!dates.length) return alert('這段期間沒有主日');
+    const dates = saturdays(start, end);
+    if (!dates.length) return alert('這段期間沒有星期六');
     const dropped = Object.keys(state.schedule).filter(d => d > end && state.schedule[d].length);
     if (dropped.length && !confirm(`${dropped.map(md).join('、')} 在結束日期之後，安排會被移除。確定？`)) return;
     // 早於新開始日的存進歷史；落在新範圍內的歷史拿回來
@@ -333,23 +434,20 @@ const actions = {
       if (d < start) state.history[d] = team;
       else if (dates.includes(d)) state.schedule[d] = team;
     });
-    Object.keys(state.locked).forEach(d => { if (!dates.includes(d)) delete state.locked[d]; });
+    [state.locked, state.pinned, state.events].forEach(o => Object.keys(o).forEach(d => { if (!dates.includes(d)) delete o[d]; }));
+    state.generated = state.generated && Object.values(state.schedule).some(t => t.length);
     Object.assign(state, { start, end, dates });
     save(); render(); toast('已套用');
   },
   removeDate({ date }) {
     if (!confirm(`刪除 ${md(date)} 這一週？`)) return;
     state.dates = state.dates.filter(d => d !== date);
-    delete state.schedule[date]; delete state.locked[date];
+    ['schedule', 'locked', 'pinned', 'events'].forEach(k => delete state[k][date]);
     save(); render();
   },
   copyDates: () => copy(state.dates.map(md).join('\n')),
   backupOnce({ v }) { state.backupOnce = !!v; save(); render(); },
-  readPaste() {
-    const rows = Importer.parseTable($('#paste').value);
-    if (rows.length < 2) return alert('請貼上含標題列的回覆內容');
-    importRows = rows; render(); $('#col-name').scrollIntoView({ block: 'center' });
-  },
+  readPaste() { loadTable($('#paste').value, '貼上的內容'); },
   doImport() {
     const cols = {};
     for (const k of ['name', 'gender', 'dates', 'mode', 'group', 'note']) cols[k] = Number($('#col-' + k).value);
@@ -357,12 +455,15 @@ const actions = {
     const { people, problems } = Importer.readResponses(importRows, cols, state.dates);
     const existing = people.filter(p => state.members.some(m => m.name === p.name));
     if (existing.length && !confirm(`${existing.map(p => p.name).join('、')} 已經在名單裡，會用表單內容覆蓋（包含你手動改過的日期）。繼續？`)) return;
+    if (state.members.some(m => m.id.startsWith('demo')) && confirm('目前有示範資料。要先清掉示範資料嗎？')) {
+      state = Object.assign(defaultState(), { start: state.start, end: state.end, dates: state.dates });
+    }
     people.forEach(p => {
       const m = state.members.find(x => x.name === p.name);
       if (m) Object.assign(m, p); else state.members.push({ id: newId(), ...p });
     });
-    importRows = null; save(); render();
-    openSheet(`匯入 ${people.length} 人`, problems.map(p => `<div class="warn">${esc(p)}</div>`).join('') || '<p class="sub">沒有發現問題。</p>');
+    importRows = null; importFile = ''; save(); render();
+    openSheet(`匯入 ${people.length} 人`, (problems.map(p => `<div class="warn">${esc(p)}</div>`).join('') || '<p class="sub">沒有發現問題。</p>') + '<button class="btn primary stack" data-act="goTable">去服事表排班</button>');
   },
   async backup() {
     const name = `服事表備份-${iso(new Date())}.json`;
@@ -379,6 +480,20 @@ const actions = {
   }
 };
 
+// Excel 存的中文 CSV 常是 Big5
+function decode(buffer) {
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buffer); }
+  catch (e) { return new TextDecoder('big5').decode(buffer); }
+}
+function loadTable(text, source) {
+  const rows = Importer.parseTable(text);
+  importFile = source;
+  importRows = rows.length >= 2 ? rows : null;
+  render();
+  if (!importRows) return alert('這份內容沒有讀到資料，需要一列標題加上至少一筆回覆');
+  $('#confirm-import').scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (el) actions[el.dataset.act](el.dataset, el);
@@ -390,13 +505,14 @@ document.addEventListener('input', e => {
 
 document.addEventListener('change', async e => {
   const t = e.target;
-  if (t.id === 'csv' && t.files[0]) { $('#paste').value = await t.files[0].text(); actions.readPaste(); }
+  if (t.id === 'csv' && t.files[0]) loadTable(decode(await t.files[0].arrayBuffer()), t.files[0].name);
   if (t.id === 'restore' && t.files[0]) {
     try {
       const data = JSON.parse(await t.files[0].text());
+      t.value = '';
       if (!Array.isArray(data.members) || !Array.isArray(data.dates)) throw new Error('format');
       if (!confirm('用備份覆蓋現在的資料？')) return;
-      state = Object.assign(defaultState(), data); save(); tab = 'table'; render();
+      state = upgrade(data); save(); tab = 'table'; render();
     } catch (err) { alert('這個檔案不是服事表備份'); }
   }
 });

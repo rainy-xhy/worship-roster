@@ -25,11 +25,14 @@
   }
 
   // dates: 排序好的日期；locked: { date: [id] } 這些週原封不動；before: 本季前一週服事的人
-  function generate({ dates, members, locked = {}, backupAtLeastOnce = true, before = [], seed = 1, iterations = 60000 }) {
+  // pinned: { date: [id] } 預先指定的人，一定保留，其餘名額照常自動排
+  function generate({ dates, members, locked = {}, pinned = {}, backupAtLeastOnce = true, before = [], seed = 1, iterations = 60000 }) {
     const n = members.length, weeks = dates.length;
     const index = new Map(members.map((m, i) => [m.id, i]));
     const avail = dates.map(d => members.map((m, i) => (m.dates.includes(d) ? i : -1)).filter(i => i >= 0));
     const isLocked = dates.map(d => Object.prototype.hasOwnProperty.call(locked, d));
+    const fixed = dates.map(d => (pinned[d] || []).map(id => index.get(id)).filter(i => i !== undefined));
+    const start = () => dates.map((d, w) => isLocked[w] ? locked[d].map(id => index.get(id)).filter(i => i !== undefined) : fixed[w].slice());
     const free = dates.map((_, w) => w).filter(w => !isLocked[w] && avail[w].length);
     const regulars = members.filter(m => !m.backup && m.dates.some(d => dates.includes(d))).length;
     const ideal = Math.ceil((weeks * TARGET) / Math.max(1, regulars));
@@ -65,7 +68,7 @@
     for (let r = 0; r < restarts; r++) {
       const rand = rng(seed * 1009 + r);
       const pick = a => a[Math.floor(rand() * a.length)];
-      const s = dates.map((d, w) => isLocked[w] ? locked[d].map(id => index.get(id)).filter(i => i !== undefined) : []);
+      const s = start();
       const wc = s.map((_, w) => weekCost(s, w));
       const mc = members.map((_, i) => memberCost(s, i));
       let cost = wc.reduce((a, b) => a + b, 0) + mc.reduce((a, b) => a + b, 0);
@@ -83,17 +86,20 @@
           const i = pick(outside); s[w].push(i); touched.add(i);
         } else if (kind < 0.4) {                            // 移除
           if (!s[w].length) continue;
-          const k = Math.floor(rand() * s[w].length); touched.add(s[w][k]); s[w].splice(k, 1);
+          const k = Math.floor(rand() * s[w].length);
+          if (fixed[w].includes(s[w][k])) continue;
+          touched.add(s[w][k]); s[w].splice(k, 1);
         } else if (kind < 0.75) {                           // 換人
           if (!s[w].length || !outside.length) continue;
           const k = Math.floor(rand() * s[w].length), i = pick(outside);
+          if (fixed[w].includes(s[w][k])) continue;
           touched.add(s[w][k]).add(i); s[w][k] = i;
         } else {                                            // 兩週互換
           const v = pick(free);
           if (v === w || !s[w].length || !s[v].length) continue;
           const a = Math.floor(rand() * s[w].length), b = Math.floor(rand() * s[v].length);
           const x = s[w][a], y = s[v][b];
-          if (x === y || s[w].includes(y) || s[v].includes(x) || !avail[w].includes(y) || !avail[v].includes(x)) continue;
+          if (x === y || fixed[w].includes(x) || fixed[v].includes(y) || s[w].includes(y) || s[v].includes(x) || !avail[w].includes(y) || !avail[v].includes(x)) continue;
           changes.push([v, s[v].slice()]);
           s[w][a] = y; s[v][b] = x; touched.add(x).add(y);
         }
@@ -114,8 +120,9 @@
       if (cost < bestCost) { bestCost = cost; best = s.map(t => t.slice()); }
     }
 
+    if (!best) best = start();
     const out = {};
-    dates.forEach((d, w) => { out[d] = isLocked[w] ? locked[d].slice() : (best ? best[w] : []).map(i => members[i].id); });
+    dates.forEach((d, w) => { out[d] = isLocked[w] ? locked[d].slice() : best[w].map(i => members[i].id); });
     return out;
   }
 

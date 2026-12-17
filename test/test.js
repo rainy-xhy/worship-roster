@@ -3,7 +3,7 @@ const S = require('../scheduler.js');
 const I = require('../importer.js');
 
 const dates = [];
-for (let d = new Date(Date.UTC(2027, 0, 3)); dates.length < 13; d.setUTCDate(d.getUTCDate() + 7)) dates.push(d.toISOString().slice(0, 10));
+for (let d = new Date(Date.UTC(2027, 0, 2)); dates.length < 13; d.setUTCDate(d.getUTCDate() + 7)) dates.push(d.toISOString().slice(0, 10));
 const at = (...k) => k.map(i => dates[i]);
 const P = (id, gender, ds, backup = false) => ({ id, name: id, gender, dates: ds, backup });
 
@@ -12,7 +12,7 @@ function stats(schedule, members) {
   const warns = dates.flatMap(d => S.weekWarnings(schedule, dates, members, d));
   dates.forEach(d => {
     const t = schedule[d];
-    assert(t.length <= 3 && new Set(t).size === t.length, '人數或重複錯誤');
+    assert(new Set(t).size === t.length, '人數或重複錯誤');
   });
   return { count, warns };
 }
@@ -64,7 +64,7 @@ const few = [P('a', 'M', dates), P('b', 'F', dates), P('c', 'M', dates), P('d', 
 }
 // 匯入
 {
-  const rows = I.parseTable('時間戳記,姓名,性別,可以服事的日期,服事方式\r\n2026/12/1,"小明",男,"1/3, 1/10, 4/4",一般服事\r\n2026/12/2,小美,女,"1/17（日）, 3月28日",只補位\r\n');
+  const rows = I.parseTable('時間戳記,姓名,性別,可以服事的日期,服事方式\r\n2026/12/1,"小明",男,"1/2, 1/9, 4/4",一般服事\r\n2026/12/2,小美,女,"1/16（六）, 3月27日",只補位\r\n');
   const cols = I.guessColumns(rows[0]);
   assert.deepStrictEqual(cols, { name: 1, gender: 2, dates: 3, mode: 4, group: -1, note: -1 });
   const { people, problems } = I.readResponses(rows, cols, dates);
@@ -85,5 +85,19 @@ const few = [P('a', 'M', dates), P('b', 'F', dates), P('c', 'M', dates), P('d', 
   const s = S.generate({ dates, members: few, before: ['a', 'b'] });
   assert.deepStrictEqual(s[dates[0]].slice().sort(), ['c', 'd']);
   assert.strictEqual(S.weekWarnings({ [dates[0]]: ['a', 'd'] }, dates, few, dates[0], ['a']).length, 1);
+}
+// 預先指定：一定保留、自動補滿，且前後週避開同一人
+for (let seed = 1; seed <= 10; seed++) {
+  const pinned = { [dates[3]]: ['男1', '女1'], [dates[6]]: ['男1', '男2', '女1', '女2'] };
+  const s = S.generate({ dates, members, pinned, seed });
+  assert(pinned[dates[3]].every(id => s[dates[3]].includes(id)));
+  assert.strictEqual(s[dates[3]].length, 3);
+  assert.deepStrictEqual(s[dates[6]].slice().sort(), pinned[dates[6]].slice().sort());
+  assert.deepStrictEqual(stats(s, members).warns, [], 'seed ' + seed);
+}
+// 該週沒有任何人填可以時，指定的人仍要留著
+{
+  const s = S.generate({ dates: at(0), members: [P('x', 'M', [])], pinned: { [dates[0]]: ['x'] } });
+  assert.deepStrictEqual(s[dates[0]], ['x']);
 }
 console.log('全部通過');

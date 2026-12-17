@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="服事表">
+<meta name="apple-mobile-web-app-title" content="青崇服事表">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#f5f4fa" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0e0d14" media="(prefers-color-scheme: dark)">
-<title>敬拜團 Vocal 服事表</title>
+<title>青崇敬拜團 vocal 服事表</title>
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-180.png">
 <style>
@@ -33,9 +33,12 @@ button,input,select,textarea{font:inherit;color:inherit}
 button{border:0;background:none;padding:0;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 button:active{transform:scale(.97);opacity:.85}
 
-header{padding:14px 2px 14px}
-header h1{margin:0;font-size:28px;letter-spacing:.5px}
-header p{margin:2px 0 0;color:var(--sub);font-size:14px}
+header{position:relative;overflow:hidden;margin:6px 0 16px;padding:20px 20px 18px;border-radius:24px;color:#fff;background:linear-gradient(135deg,#3f2fb0,#7a4fe0 55%,#d0609f);background-size:180% 180%;animation:flow 12s ease-in-out infinite alternate;box-shadow:0 10px 30px rgba(91,75,214,.28)}
+header::after{content:"♪";position:absolute;right:14px;top:-18px;font-size:104px;line-height:1.2;opacity:.14;transform:rotate(12deg)}
+header small{display:block;font-size:13px;font-weight:700;letter-spacing:2px;opacity:.85}
+header h1{margin:2px 0 0;font-size:28px;letter-spacing:.5px}
+header p{margin:4px 0 0;font-size:14px;opacity:.9}
+@keyframes flow{to{background-position:100% 100%}}
 h2{font-size:17px;margin:0 0 10px}
 h3{font-size:13px;color:var(--sub);font-weight:600;margin:18px 2px 6px}
 .card{background:var(--card);border-radius:20px;padding:16px;margin-bottom:14px;box-shadow:var(--shadow)}
@@ -64,7 +67,43 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--accent);border-c
 
 .week.next{outline:2px solid var(--accent)}
 .week-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
-.date{font-size:24px;font-weight:800;line-height:1.1}
+.cal{flex:none;width:54px;border-radius:14px;overflow:hidden;text-align:center;background:var(--soft);line-height:1.2}
+.cal i{display:block;font-style:normal;font-size:11px;font-weight:700;color:#fff;background:var(--accent);padding:2px 0}
+.cal b{display:block;font-size:24px;padding:2px 0 4px}
+.event{display:inline-block;padding:2px 10px;border-radius:10px;background:linear-gradient(135deg,#ffb347,#ff7a59);color:#3b1500;font-size:12px;font-weight:700}
+.pin{color:var(--accent);font-weight:700}
+
+.enter>*{animation:rise .45s cubic-bezier(.2,.8,.2,1) both}
+.enter>*:nth-child(2){animation-delay:.06s}.enter>*:nth-child(3){animation-delay:.12s}.enter>*:nth-child(4){animation-delay:.18s}
+.enter>*:nth-child(5){animation-delay:.24s}.enter>*:nth-child(6){animation-delay:.3s}.enter>*:nth-child(n+7){animation-delay:.36s}
+.enter .member{animation:slide .4s ease both .25s}
+.enter .member+.member{animation-delay:.35s}.enter .member+.member+.member{animation-delay:.45s}
+@keyframes rise{from{opacity:0;transform:translateY(22px) scale(.97)}}
+@keyframes slide{from{opacity:0;transform:translateX(-14px)}}
+
+.loading{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;color:#fff;background:rgba(24,16,60,.92);animation:fade .2s both}
+.orbit{position:relative;width:170px;height:170px;display:grid;place-items:center}
+.orbit .note{position:absolute;inset:0;animation:spin 2.4s linear infinite;font-size:30px;text-align:center}
+.orbit .note:nth-child(2){animation-delay:-.8s}.orbit .note:nth-child(3){animation-delay:-1.6s}
+.orbit .slot{width:104px;height:104px;border-radius:50%;display:grid;place-items:center;font-size:42px;font-weight:800;animation:pop .14s ease-out infinite alternate}
+.loading p{margin:0;font-weight:700;letter-spacing:2px}
+.progress{width:200px;height:8px;border-radius:4px;background:rgba(255,255,255,.18);overflow:hidden}
+.progress span{display:block;height:100%;background:linear-gradient(90deg,#8a63e8,#ff8fc0);animation:grow 1.7s ease-in-out both}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes pop{to{transform:scale(1.08)}}
+@keyframes grow{from{width:0}to{width:100%}}
+@keyframes fade{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){*,*::after{animation:none!important;transition:none!important}}
+
+.file{cursor:pointer}
+.file input{display:none}
+.filename{margin:8px 2px 0;font-size:14px;text-align:center;word-break:break-all}
+.ok{background:var(--soft);border-radius:14px;padding:12px;margin-top:12px;font-size:14px}
+.pick{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.pick button{display:flex;align-items:center;gap:8px;min-height:52px;padding:6px 8px;border-radius:14px;background:var(--soft);border:2px solid transparent;text-align:left;font-weight:600;line-height:1.25}
+.pick button.on{border-color:var(--accent);background:var(--card)}
+.pick button .sub{display:block;font-weight:400;font-size:11px}
+.pick .avatar{width:32px;height:32px;font-size:14px}
 .member{display:flex;align-items:center;gap:12px;width:100%;text-align:left;min-height:54px;padding:6px 0}
 .member+.member{border-top:1px solid var(--line)}
 .member .name{font-weight:600;font-size:17px}
