@@ -331,8 +331,7 @@ function playShuffle(done) {
   const at = deg => `animation-delay:-${((((deg % 360) + 360) % 360) / 360 * lap).toFixed(3)}s`;
   const riders = [[-48, 'crane', Art.flyCrane()], [0, 'dog', Art.runDog()], [46, 'note', '♪'], [78, 'note b', '♫']]
     .map(([deg, kind, html]) => `<div class="runner" style="--lap:${lap}s;${at(deg)}"><div class="rider ${kind}">${html}</div></div>`).join('');
-  box.innerHTML = `<div class="world"><div class="planet">${faces}</div>${riders}</div>
-    <p>薩摩耶追著音符，白鶴追著薩摩耶<small>排班中…點一下可以跳過</small></p>`;
+  box.innerHTML = `<div class="world"><div class="planet">${faces}</div>${riders}</div>`;
   document.body.append(box);
   const finish = () => { if (!box.isConnected) return; box.remove(); done(); };
   box.addEventListener('click', finish);
