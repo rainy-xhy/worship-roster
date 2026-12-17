@@ -86,7 +86,7 @@ function render() {
   $('#main').innerHTML = { table: viewTable, people: viewPeople, data: viewData }[tab]() + FOOTER;
 }
 
-const head = (title, sub) => `<header><div><small>青崇敬拜團</small><h1>${title}</h1><p>${sub}</p></div><span class="pals">${Art.crane}${Art.samoyed}</span></header>`;
+const head = (title, sub) => `<header><div><small>青崇敬拜團</small><h1>${title}</h1><p>${sub}</p></div><span class="pals">${Art.pals()}</span></header>`;
 const FOOTER = '<footer><span>新竹靈糧堂</span><span>青崇敬拜團專用</span></footer>';
 const season = () => state.dates.length ? `${state.start.slice(0, 4)} 年 ${md(state.dates[0])} – ${md(state.dates[state.dates.length - 1])}・${state.dates.length} 週` : '尚未設定日期';
 const avatar = m => `<span class="avatar ${m.gender}">${esc([...m.name].slice(-1)[0] || '?')}</span>`;
@@ -326,8 +326,13 @@ function playShuffle(done) {
     const r = n > 1 ? Math.sqrt((i + .5) / n) * 36 : 0, a = i * 2.39996;
     return `<span class="${m.gender}" style="left:${50 + r * Math.cos(a)}%;top:${50 + r * Math.sin(a)}%;animation-delay:-${(i % 5) * .17}s">${esc([...m.name].slice(-1)[0])}</span>`;
   }).join('');
-  box.innerHTML = `<div class="world"><div class="planet">${faces}</div><div class="runner">${Art.samoyed}</div><div class="runner">${Art.crane}</div></div>
-    <p>排班中，薩摩耶和白鶴跑腿中…<small>點一下畫面可以跳過</small></p>`;
+  // 順時針繞圈：音符在最前面，薩摩耶追音符，白鶴在後面追薩摩耶（角度愈大愈前面）
+  const lap = 1.7;
+  const at = deg => `animation-delay:-${(deg / 360 * lap).toFixed(3)}s`;
+  const riders = [[-48, 'crane', Art.flyCrane()], [0, 'dog', Art.runDog()], [46, 'note', '♪'], [78, 'note b', '♫']]
+    .map(([deg, kind, html]) => `<div class="runner" style="--lap:${lap}s;${at(deg)}"><div class="rider ${kind}">${html}</div></div>`).join('');
+  box.innerHTML = `<div class="world"><div class="planet">${faces}</div>${riders}</div>
+    <p>薩摩耶追著音符，白鶴追著薩摩耶<small>排班中…點一下可以跳過</small></p>`;
   document.body.append(box);
   const finish = () => { if (!box.isConnected) return; box.remove(); done(); };
   box.addEventListener('click', finish);

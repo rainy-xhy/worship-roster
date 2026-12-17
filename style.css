@@ -21,7 +21,7 @@ header small{display:block;font-size:14px;font-weight:700;color:var(--leaf);lett
 header h1{margin:0;font-size:27px;line-height:1.35}
 header p{margin:0;font-size:14px;color:var(--sub)}
 header .pals{display:flex;align-items:flex-end;gap:0;margin-bottom:-15px}
-header .pals svg{width:58px;height:52px}
+header .pals svg,header .pals img{width:auto;height:52px}
 
 h2{font-size:18px;margin:0 0 10px}
 h3{font-size:14px;color:var(--leaf);font-weight:700;margin:18px 4px 6px}
@@ -120,9 +120,17 @@ dialog::backdrop{background:rgba(80,60,40,.35)}
 .world{position:relative;width:300px;height:300px}
 .planet{position:absolute;inset:70px;border-radius:50%;background:#fff7e8;border:9px solid #8fb57a;box-shadow:0 0 0 3px #6f9a6b,inset 0 0 0 3px #d9c29a}
 .planet span{position:absolute;width:34px;height:34px;margin:-17px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;border:2px solid #fff;animation:bob .7s ease-in-out infinite alternate}
-.runner{position:absolute;inset:0;animation:spin 3.2s linear infinite}
-.runner+.runner{animation-delay:-1.6s}
-.runner svg{position:absolute;left:50%;top:-3px;width:84px;height:76px;margin-left:-42px;animation:hop .2s ease-in-out infinite alternate}
+.runner{position:absolute;inset:0;animation:spin var(--lap,1.7s) linear infinite}
+.rider{position:absolute;left:50%;transform:translateX(-50%)}
+.rider svg,.rider img{display:block;height:100%;width:auto}
+.rider.dog{top:-3px;height:74px;animation:hop .22s ease-in-out infinite alternate}
+.rider.crane{top:-46px;height:84px;animation:flap .5s ease-in-out infinite alternate}
+.rider.note{top:-30px;height:auto;font-size:34px;line-height:1;font-weight:700;color:var(--accent);animation:jump .24s ease-out infinite alternate}
+.rider.note.b{color:var(--leaf);animation-delay:-.12s}
+.frames{position:relative;display:block;height:100%}
+.frames img+img{position:absolute;left:0;top:0}
+.frames img:first-child{animation:swap1 var(--t) steps(1) infinite}
+.frames img+img{animation:swap2 var(--t) steps(1) infinite}
 .loading p{margin:0;font-weight:700;font-size:17px;text-align:center}
 .loading p small{display:block;font-weight:400;font-size:13px;color:var(--sub)}
 .leg{transform-box:view-box;animation:step .2s ease-in-out infinite alternate}
@@ -135,7 +143,11 @@ header .leg{animation:none}
 @keyframes slide{from{opacity:0;transform:translateX(-14px)}}
 @keyframes spin{to{transform:rotate(360deg)}}
 @keyframes step{from{transform:rotate(28deg)}to{transform:rotate(-28deg)}}
-@keyframes hop{to{transform:translateY(-4px)}}
+@keyframes hop{to{transform:translateX(-50%) translateY(-5px)}}
+@keyframes flap{to{transform:translateX(-50%) translateY(-12px) rotate(-4deg)}}
+@keyframes jump{from{transform:translateX(-50%) translateY(0) rotate(-8deg)}to{transform:translateX(-50%) translateY(-24px) rotate(10deg)}}
+@keyframes swap1{0%{opacity:1}50%{opacity:0}}
+@keyframes swap2{0%{opacity:0}50%{opacity:1}}
 @keyframes wag{from{transform:rotate(-7deg)}to{transform:rotate(9deg)}}
 @keyframes bob{to{transform:translateY(-4px)}}
 @keyframes fade{from{opacity:0}}

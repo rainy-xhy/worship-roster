@@ -33,5 +33,24 @@ const Art = (() => {
     <circle cx="74" cy="14" r="1.900" fill="#3a2e26"/>
   </svg>`;
 
-  return { samoyed, crane };
+  // 有放 img/ 的圖片就用圖片（每種兩格動作，來回切換就會跑／拍翅膀），沒有就用上面的向量圖
+  let ready = false;
+  const src = (kind, n) => `img/${kind}-${n}.png`;
+  const frames = (kind, fallback, ms) => ready
+    ? `<span class="frames" style="--t:${ms}ms"><img src="${src(kind, 1)}" alt=""><img src="${src(kind, 2)}" alt=""></span>`
+    : fallback;
+  const still = (kind, fallback) => ready ? `<img src="${src(kind, 1)}" alt="">` : fallback;
+  const api = {
+    samoyed, crane,
+    runDog: () => frames('samoyed', samoyed, 220),
+    flyCrane: () => frames('crane', crane, 300),
+    pals: () => still('crane', crane) + still('samoyed', samoyed)
+  };
+  const probe = kind => new Promise(ok => { const i = new Image(); i.onload = () => ok(true); i.onerror = () => ok(false); i.src = src(kind, 1); });
+  Promise.all(['samoyed', 'crane'].map(probe)).then(r => {
+    if (!r.every(Boolean)) return;
+    ready = true;
+    document.querySelectorAll('.pals').forEach(el => { el.innerHTML = api.pals(); });
+  });
+  return api;
 })();
