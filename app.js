@@ -327,7 +327,7 @@ function playShuffle(done) {
     return `<span class="${m.gender}" style="left:${50 + r * Math.cos(a)}%;top:${50 + r * Math.sin(a)}%;animation-delay:-${(i % 5) * .17}s">${esc([...m.name].slice(-1)[0])}</span>`;
   }).join('');
   // 順時針繞圈：音符在最前面，薩摩耶追音符，白鶴在後面追薩摩耶（角度愈大愈前面）
-  const lap = 1.7;
+  const lap = 3;
   const at = deg => `animation-delay:-${((((deg % 360) + 360) % 360) / 360 * lap).toFixed(3)}s`;
   const riders = [[-48, 'crane', Art.flyCrane()], [0, 'dog', Art.runDog()], [46, 'note', '♪'], [78, 'note b', '♫']]
     .map(([deg, kind, html]) => `<div class="runner" style="--lap:${lap}s;${at(deg)}"><div class="rider ${kind}">${html}</div></div>`).join('');
@@ -336,7 +336,7 @@ function playShuffle(done) {
   document.body.append(box);
   const finish = () => { if (!box.isConnected) return; box.remove(); done(); };
   box.addEventListener('click', finish);
-  setTimeout(finish, 3400);
+  setTimeout(finish, 5200);
 }
 
 function scheduleText() {

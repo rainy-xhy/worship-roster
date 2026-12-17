@@ -123,10 +123,10 @@ dialog::backdrop{background:rgba(80,60,40,.35)}
 .runner{position:absolute;inset:0;animation:spin var(--lap,1.7s) linear infinite}
 .rider{position:absolute;left:50%;transform:translateX(-50%)}
 .rider svg,.rider img{display:block;height:100%;width:auto}
-.rider.dog{top:-2px;height:60px;animation:hop .22s ease-in-out infinite alternate}
-.rider.crane{top:-48px;height:78px;animation:flap .5s ease-in-out infinite alternate}
-.rider.note{top:-30px;height:auto;font-size:40px;line-height:1;font-weight:700;color:var(--accent);animation:jump .24s ease-out infinite alternate}
-.rider.note.b{color:var(--leaf);animation-delay:-.12s}
+.rider.dog{top:25px;height:44px;animation:hop .3s ease-in-out infinite alternate}
+.rider.crane{top:0;height:56px;animation:flap .7s ease-in-out infinite alternate}
+.rider.note{top:34px;height:auto;font-size:30px;line-height:1;font-weight:700;color:var(--accent);animation:jump .4s ease-out infinite alternate}
+.rider.note.b{color:var(--leaf);animation-delay:-.2s}
 .frames{position:relative;display:block;height:100%}
 .frames img+img{position:absolute;left:0;top:0}
 .frames img:first-child{animation:swap1 var(--t) steps(1) infinite}
@@ -145,7 +145,7 @@ header .leg{animation:none}
 @keyframes step{from{transform:rotate(28deg)}to{transform:rotate(-28deg)}}
 @keyframes hop{to{transform:translateX(-50%) translateY(-5px)}}
 @keyframes flap{to{transform:translateX(-50%) translateY(-12px) rotate(-4deg)}}
-@keyframes jump{from{transform:translateX(-50%) translateY(0) rotate(-8deg)}to{transform:translateX(-50%) translateY(-24px) rotate(10deg)}}
+@keyframes jump{from{transform:translateX(-50%) translateY(0) rotate(-8deg)}to{transform:translateX(-50%) translateY(-16px) rotate(10deg)}}
 @keyframes swap1{0%{opacity:1}50%{opacity:0}}
 @keyframes swap2{0%{opacity:0}50%{opacity:1}}
 @keyframes wag{from{transform:rotate(-7deg)}to{transform:rotate(9deg)}}

@@ -42,8 +42,8 @@ const Art = (() => {
   const still = (kind, fallback) => ready ? `<img src="${src(kind, 1)}" alt="">` : fallback;
   const api = {
     samoyed, crane,
-    runDog: () => frames('samoyed', samoyed, 220),
-    flyCrane: () => frames('crane', crane, 300),
+    runDog: () => frames('samoyed', samoyed, 340),
+    flyCrane: () => frames('crane', crane, 460),
     pals: () => still('crane', crane) + still('samoyed', samoyed)
   };
   const probe = kind => new Promise(ok => { const i = new Image(); i.onload = () => ok(true); i.onerror = () => ok(false); i.src = src(kind, 1); });
