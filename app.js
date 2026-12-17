@@ -316,7 +316,7 @@ function editPerson() {
     '<button class="mini on" data-act="savePerson">儲存</button>');
 }
 
-// 排班動畫：薩摩耶和白鶴繞著大家跑，點一下可跳過
+// 排班動畫：薩摩耶和白鶴繞著大家跑（不可跳過）
 function playShuffle(done) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return done();
   const box = document.createElement('div');
@@ -334,7 +334,6 @@ function playShuffle(done) {
   box.innerHTML = `<div class="world"><div class="planet">${faces}</div>${riders}</div>`;
   document.body.append(box);
   const finish = () => { if (!box.isConnected) return; box.remove(); done(); };
-  box.addEventListener('click', finish);
   setTimeout(finish, 5200);
 }
 
