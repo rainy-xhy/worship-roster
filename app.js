@@ -21,7 +21,7 @@ function defaultState() {
   const start = iso(new Date(now.getFullYear(), q * 3, 1));
   const end = iso(new Date(now.getFullYear(), q * 3 + 3, 0));
   // schedule 是本季；history 是以前各季
-  return { start, end, dates: saturdays(start, end), members: [], schedule: {}, history: {}, locked: {}, pinned: {}, events: {}, extra: {}, info: {}, sheetUrl: '', otherUrl: '', generated: false, day: 6, backupOnce: true, seed: 1 };
+  return { start, end, dates: saturdays(start, end), members: [], schedule: {}, history: {}, locked: {}, pinned: {}, events: {}, extra: {}, info: {}, crew: [], roleOrder: [], sheetUrl: '', otherUrl: '', generated: false, day: 6, backupOnce: true, seed: 1 };
 }
 
 let state = defaultState();
@@ -173,6 +173,22 @@ function doPost(e) {
 }
 const randomToken = () => [...crypto.getRandomValues(new Uint8Array(18))].map(b => b.toString(36).padStart(2, '0')).join('');
 const member = id => state.members.find(m => m.id === id);
+// 同工 = vocal 名單（state.members，排班用）＋其他崗位的人（state.crew）。崗位專屬資料：vocal 直接放在 member 上，其他崗位放在 pos[崗位]
+const everyone = () => state.members.concat(state.crew || []);
+const person = id => everyone().find(p => p.id === id);
+const isVocalP = p => state.members.includes(p);
+const rolesOf = p => (isVocalP(p) ? ['vocal'] : []).concat(p.roles || []);
+const roleName = r => (r === 'vocal' ? 'Vocal' : r);
+const positionOf = label => (/^KB\d*$/i.test(label) ? 'KB' : label);
+const allRoles = () => ['vocal', ...new Set([...(state.roleOrder || []), ...everyone().flatMap(p => p.roles || [])])];
+const byRole = role => everyone().filter(p => rolesOf(p).includes(role));
+const rec = (p, role) => (role === 'vocal' ? p : ((p.pos ||= {})[role] ||= {}));
+function matchPerson(name) {
+  const exact = everyone().find(p => p.name === name);
+  if (exact) return exact;
+  const hit = name.length >= 2 ? everyone().filter(p => p.name.endsWith(name)) : [];
+  return hit.length === 1 ? hit[0] : null;
+}
 const newId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const isPinned = (d, id) => (state.pinned[d] || []).includes(id);
 const before = () => state.dates.length ? state.history[shift(state.dates[0], -7)] || [] : [];
@@ -284,6 +300,19 @@ function viewLanding() {
     <div class="card">${leaderLoginHtml()}</div>`;
 }
 
+// 團員版：每個崗位一樣大。講員 → Vocal → 其他崗位（照總表順序）
+function posRows(w, me) {
+  const order = [], by = new Map();
+  const add = (role, names) => { if (!by.has(role)) { by.set(role, []); order.push(role); } by.get(role).push(...names); };
+  w.x.filter(y => y[0] === '講員').forEach(y => add('講員', [y[1]]));
+  add('Vocal', w.t);
+  w.x.filter(y => y[0] !== '講員').forEach(y => add(y[0], [y[1]]));
+  return order.map(r => {
+    const names = by.get(r);
+    return `<div class="pos"><span class="role">${esc(r)}</span><span class="who">${names.length ? names.map(n => me && sameName(n, me) ? `<b class="me">${esc(n)}</b>` : esc(n)).join('、') : '<span class="sub">未定</span>'}</span></div>`;
+  }).join('');
+}
+
 function viewMember() {
   const preview = leaderReal();
   const data = preview ? buildPub() : pub;
@@ -307,11 +336,10 @@ function viewMember() {
       <button class="btn" data-act="ics">加入行事曆</button></div><p class="sub">會把你本季的服事加進手機行事曆，並在設定的時間提醒你。服事表有調整時，再按一次就會更新同一筆。</p>` : ''}</div>`;
   data.weeks.forEach(w => {
     const isMine = roles(w).length > 0, past = w.d < today;
-    h += `<div class="card week ${w.d === (next || {}).d ? 'next' : ''} ${isMine ? 'mine' : ''} ${past ? 'past' : ''}">
+    h += `<div class="card week ${w.d === (next || {}).d ? 'soon' : ''} ${isMine ? 'mine' : ''} ${past ? 'past' : ''}">
       <div class="week-head"><span class="cal"><i>${fromIso(w.d).getMonth() + 1} 月</i><b>${fromIso(w.d).getDate()}</b></span>
       <div class="grow"><span class="sub">週六青崇${w.d === (next || {}).d ? '・下一場' : ''}${isMine ? '・你服事：' + esc(roles(w).join('、')) : ''}${w.th ? '・' + esc(w.th) : ''}</span>${w.e ? `<br><span class="event">${esc(w.e)}</span>` : ''}${w.pr ? `<br><span class="sub">團練 ${esc(w.pr)}</span>` : ''}</div></div>
-      ${w.t.length ? w.t.map(n => `<div class="member"><span class="avatar ${n === me ? 'F' : ''}">${esc([...n].slice(-1)[0])}</span><span class="grow"><span class="name">${esc(n)}</span></span></div>`).join('') : '<p class="sub">還沒有安排</p>'}
-      ${w.x.length ? `<div class="chips">${w.x.map(([r, n]) => `<span class="chip ${me && sameName(n, me) ? 'mine' : ''}">${esc(r)}：${esc(n)}</span>`).join('')}</div>` : ''}
+      ${posRows(w, me)}
       ${(w.g || []).length ? `<p class="songs"><b>歌曲</b>${w.g.map(([t, u]) => (/^https?:/.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>` : esc(t))).join('<i>・</i>')}</p>` : ''}
       ${w.s.length ? `<p class="sub" style="margin:8px 0 0">備用：${esc(w.s.join('、'))}</p>` : ''}</div>`;
   });
@@ -326,7 +354,7 @@ function render() {
     $('#main').innerHTML = (viewId() || leaderReal() ? viewMember() : viewLanding()) + FOOTER;
     return;
   }
-  $('#nav').innerHTML = [['table', '服事表'], ['people', '人員'], ['data', '設定']]
+  $('#nav').innerHTML = [['table', '服事表'], ['people', '同工'], ['data', '設定']]
     .map(([k, t]) => `<button data-act="tab" data-v="${k}" class="${tab === k ? 'on' : ''}"><svg viewBox="0 0 24 24">${ICONS[k]}</svg>${t}</button>`).join('');
   $('#main').className = animate ? 'enter' : '';
   animate = false;
@@ -396,24 +424,36 @@ function viewTable() {
   return h;
 }
 
+let pfilter = 'all';
 function peopleList() {
   const groups = new Map();
-  state.members
-    .filter(m => (m.name + (m.group || '')).toLowerCase().includes(query.toLowerCase()))
+  const list = pfilter === 'all' ? everyone() : byRole(pfilter);
+  list.filter(m => (m.name + (m.group || '')).toLowerCase().includes(query.toLowerCase()))
     .forEach(m => { const g = m.group || '未分組'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(m); });
-  return [...groups].sort((a, b) => a[0].localeCompare(b[0], 'zh-Hant')).map(([g, list]) =>
-    `<h3>${esc(g)}（${list.length}）</h3><div class="card" style="padding:6px 16px">${list.map(m => {
-      const t = tally(m);
-      return `<button class="member" data-act="person" data-id="${m.id}">${avatar(m)}
-        <span class="grow"><span class="name">${esc(m.name)}</span> ${m.pass ? '<span class="tag pass">先 pass</span>' : ''}${m.backup ? '<span class="tag">補位</span>' : ''} ${m.level ? `<span class="lv">${m.level} 分</span>` : '<span class="lv">未評分</span>'} ${!m.gender ? '<span class="tag pass">缺性別</span>' : ''} ${m.note ? '<span class="tag">有注意事項</span>' : ''}${m.want && m.want.max != null && t.season > m.want.max ? ' <span class="tag over">超過想服事次數</span>' : ''}
-        <br><span class="sub">本季 ${t.season}${m.want ? '／想 ' + wantText(m.want) : ''}・${state.start.slice(0, 4)} 年 ${t.year}・總計 ${t.total}</span></span><span class="go">›</span></button>`;
-    }).join('')}</div>`).join('') || '<div class="card sub">沒有符合的人</div>';
+  const row = m => {
+    if (pfilter === 'all') {
+      return `<button class="member" data-act="basic" data-id="${m.id}">${avatar(m)}
+        <span class="grow"><span class="name">${esc(m.name)}</span>${!m.gender ? ' <span class="tag pass">缺性別</span>' : ''}
+        <br><span class="sub">${rolesOf(m).map(r => roleName(r)).join('、') || '尚未指定崗位'}</span></span><span class="go">›</span></button>`;
+    }
+    const r = rec(m, pfilter);
+    const t = pfilter === 'vocal' ? tally(m) : null;
+    return `<button class="member" data-act="posEdit" data-id="${m.id}" data-role="${esc(pfilter)}">${avatar(m)}
+      <span class="grow"><span class="name">${esc(m.name)}</span> ${r.pass ? '<span class="tag pass">先 pass</span>' : ''}${r.backup ? '<span class="tag">補位</span>' : ''} ${r.level ? `<span class="lv">${r.level} 分</span>` : '<span class="lv">未評分</span>'} ${r.note ? '<span class="tag">有評語</span>' : ''}${t && r.want && r.want.max != null && t.season > r.want.max ? ' <span class="tag over">超過想服事次數</span>' : ''}
+      <br><span class="sub">${t ? `本季 ${t.season}${r.want ? '／想 ' + wantText(r.want) : ''}・${state.start.slice(0, 4)} 年 ${t.year}・總計 ${t.total}` : `${(r.dates || []).length ? '可服事 ' + r.dates.filter(d => state.dates.includes(d)).length + ' 天' : '尚未設定可服事日期'}${r.want ? '・想 ' + wantText(r.want) : ''}`}</span></span><span class="go">›</span></button>`;
+  };
+  return [...groups].sort((a, b) => a[0].localeCompare(b[0], 'zh-Hant')).map(([g, l]) =>
+    `<h3>${esc(g)}（${l.length}）</h3><div class="card" style="padding:6px 16px">${l.map(row).join('')}</div>`).join('') || '<div class="card sub">沒有符合的人</div>';
 }
 
 function viewPeople() {
-  return head('人員', `共 ${state.members.length} 人`) + `
+  const chip = (k, label, n) => `<button class="${pfilter === k ? 'on' : ''}" data-act="pfilter" data-v="${esc(k)}">${esc(label)}<span>${n}</span></button>`;
+  if (pfilter !== 'all' && !allRoles().includes(pfilter)) pfilter = 'all';
+  return head('同工', `共 ${everyone().length} 位同工`) + `
+    <div class="filters">${chip('all', '所有人', everyone().length)}${allRoles().map(r => chip(r, roleName(r), byRole(r).length)).join('')}</div>
+    <p class="sub" style="margin:0 4px 8px">${pfilter === 'all' ? '這裡只改基本資料（姓名、性別、小組、崗位）。評分、可服事時間、評語要選上面的崗位才能改。' : `${esc(roleName(pfilter))} 崗位：評分、可服事時間、服事方式、評語都只屬於這個崗位，只有團長和管理員看得到。`}</p>
     <div class="row" style="margin-bottom:4px"><input class="grow" id="search" type="search" placeholder="搜尋姓名或小組" value="${esc(query)}">
-    <button class="btn primary" style="width:auto" data-act="person">＋ 新增</button></div>
+    <button class="btn primary" style="width:auto" data-act="newPerson">＋ 新增</button></div>
     <div id="list">${peopleList()}</div>`;
 }
 
@@ -449,7 +489,7 @@ function viewData() {
       <button class="btn primary stack" data-act="importReplies">匯入回覆</button></details></div>
 
   <div class="card"><h2>匯入表單回覆</h2>
-    <p class="sub">認得「姓名、小組、可以服事的日期、想服事的次數」，有「先 pass」「可以隨意安排」的選項也會自動處理。匯入後可到「人員」逐一調整。</p>
+    <p class="sub">認得「姓名、小組、可以服事的日期、想服事的次數」，有「先 pass」「可以隨意安排」的選項也會自動處理。匯入後可到「同工」逐一調整。</p>
     <label style="margin-top:0">用試算表網址匯入</label>
     <input id="sheeturl" type="url" inputmode="url" placeholder="https://docs.google.com/spreadsheets/d/…" value="${esc(state.sheetUrl || '')}" autocomplete="off">
     <button class="btn primary stack" data-act="loadSheet">讀取試算表</button>
@@ -636,43 +676,57 @@ function openPreset(date, scroll = 0) {
 }
 
 function editPerson() {
-  const exists = member(draft.id);
-  const t = tally(draft);
+  const role = draft.__role || 'vocal', vocal = role === 'vocal';
+  const t = vocal ? tally(draft) : null;
   const byYear = {};
-  t.all.forEach(d => { (byYear[d.slice(0, 4)] ||= []).push(md(d)); });
+  if (t) t.all.forEach(d => { (byYear[d.slice(0, 4)] ||= []).push(md(d)); });
   const seg = (field, options) => `<div class="seg">${options.map(([v, label]) =>
     `<button data-act="choose" data-field="${field}" data-v="${v}" class="${String(draft[field]) === v ? 'on' : ''}">${label}</button>`).join('')}</div>`;
-  const groups = [...new Set(state.members.map(m => m.group).filter(Boolean))];
-  openSheet(exists ? esc(draft.name) : '新增人員', `
-    ${exists ? `<div class="stats"><div class="stat"><b>${t.season}</b><span class="sub">本季</span></div>
+  openSheet(`${esc(draft.name)}・${esc(roleName(role))}`, `
+    <p class="sub">${esc(roleName(role))} 崗位的資料，只有團長和管理員看得到。姓名、性別、小組到「同工 → 所有人」改。</p>
+    ${vocal ? `<div class="stats"><div class="stat"><b>${t.season}</b><span class="sub">本季</span></div>
       <div class="stat"><b>${t.year}</b><span class="sub">${state.start.slice(0, 4)} 年</span></div>
       <div class="stat"><b>${t.total}</b><span class="sub">歷史總計</span></div></div>` : ''}
-    <label>姓名</label><input id="pname" value="${esc(draft.name)}" autocomplete="off">
-    <label>性別</label>${seg('gender', [['M', '男'], ['F', '女']])}
     <label>本季狀態</label>${seg('pass', [['false', '可以排'], ['true', '先 pass（不排）']])}
     <label>服事方式</label>${seg('backup', [['false', '一般服事'], ['true', '只補位']])}
     <p class="sub">本來 pass、後來說可以補位：改成「可以排」＋「只補位」，再選日期。</p>
-    <label>評分</label>${seg('level', [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']])}
+    <label>評分（${esc(roleName(role))}）</label>${seg('level', [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']])}
     <p class="sub" id="lvhint">${LEVELS[draft.level || 3]}${draft.level ? '' : '（尚未評分，排班時當 3 分）'}</p>
     <label>想服事的次數（這季）</label>
     <div class="two"><select id="wmin">${['不限最少', 0, 1, 2, 3, 4].map(v => `<option value="${typeof v === 'number' ? v : ''}" ${(draft.want && draft.want.min === v) || (typeof v === 'string' && !(draft.want && draft.want.min != null)) ? 'selected' : ''}>${typeof v === 'number' ? '最少 ' + v + ' 次' : v}</option>`).join('')}</select>
     <select id="wmax">${['不限最多', 1, 2, 3, 4, 5, 6].map(v => `<option value="${typeof v === 'number' ? v : ''}" ${(draft.want && draft.want.max === v) || (typeof v === 'string' && !(draft.want && draft.want.max != null)) ? 'selected' : ''}>${typeof v === 'number' ? '最多 ' + v + ' 次' : v}</option>`).join('')}</select></div>
     <p class="sub">最多會當作上限，不會多排。例如表單填「2次、3次」就是最少 2、最多 3。</p>
-    <label>所在小組</label><input id="pgroup" value="${esc(draft.group || '')}" list="groups" autocomplete="off">
-    <datalist id="groups">${groups.map(g => `<option value="${esc(g)}">`).join('')}</datalist>
-    <label>注意事項</label><textarea id="pnote" placeholder="例如：音域、需要提早拿歌單、固定不能的時段">${esc(draft.note || '')}</textarea>
+    <label>評語／備註（${esc(roleName(role))}）</label><textarea id="pnote" placeholder="例如：音域、需要提早拿歌單、固定不能的時段">${esc(draft.note || '')}</textarea>
     <label>可以服事的日期（點一下切換）</label>
     <div class="days">${state.dates.map(d => `<button class="${draft.dates.includes(d) ? 'on' : ''}" data-act="toggleDay" data-date="${d}">${md(d)}</button>`).join('')}</div>
     <div class="row"><button class="mini grow" data-act="allDays" data-v="1">全選</button><button class="mini grow" data-act="allDays" data-v="">全不選</button></div>
-    <details><summary>希望一起服事的人（${Object.keys(draft.with || {}).length} 位） ▾</summary>
+    ${vocal ? `<details><summary>希望一起服事的人（${Object.keys(draft.with || {}).length} 位） ▾</summary>
       <p class="sub">點一下切換：不指定 → 盡量同週 → 一定要同週。「一定要同週」是${esc(draft.name || '這個人')}一定要有對方在才排，對方自己一個人也可以。</p>
       <div class="withs">${state.members.filter(x => x.id !== draft.id).map(x => withRow(x)).join('')}</div></details>
-    <label>使用本系統以前的累計次數（計入歷史總計）</label><input id="pbase" type="number" inputmode="numeric" min="0" value="${draft.base || 0}">
+    <label>使用本系統以前的累計次數（計入歷史總計）</label><input id="pbase" type="number" inputmode="numeric" min="0" value="${draft.base || 0}">` : ''}
     ${(draft.log || []).length ? `<details class="log"><summary>異動紀錄（${draft.log.length}） ▾</summary>${draft.log.slice().reverse().map(x => `<p>${x.d.replace(/-/g, '/')}　${esc(x.t)}</p>`).join('')}</details>` : ''}
-    ${t.all.length ? `<details><summary>服事紀錄（含已排定） ▾</summary>${Object.entries(byYear).reverse().map(([y, list]) => `<p class="sub"><b>${y} 年 ${list.length} 次</b><br>${list.join('、')}</p>`).join('')}</details>` : ''}
-    <button class="btn primary stack" data-act="savePerson">儲存</button>
-    ${exists ? '<button class="btn danger" data-act="deletePerson">刪除這個人</button>' : ''}`,
+    ${vocal && t.all.length ? `<details><summary>服事紀錄（含已排定） ▾</summary>${Object.entries(byYear).reverse().map(([y, list]) => `<p class="sub"><b>${y} 年 ${list.length} 次</b><br>${list.join('、')}</p>`).join('')}</details>` : ''}
+    <button class="btn primary stack" data-act="savePerson">儲存</button>`,
     '<button class="mini on" data-act="savePerson">儲存</button>');
+}
+
+// 基本資料：姓名、性別、小組、崗位（沒有評分和評語）
+let bdraft = null;
+function editBasic() {
+  const exists = !!person(bdraft.id);
+  const groups = [...new Set(everyone().map(m => m.group).filter(Boolean))];
+  openSheet(exists ? esc(bdraft.name) : '新增同工', `
+    <p class="sub">基本資料。評分、可服事時間、評語要到上面選崗位才能改。</p>
+    <label>姓名</label><input id="bname" value="${esc(bdraft.name)}" autocomplete="off">
+    <label>性別</label><div class="seg">${[['M', '男'], ['F', '女']].map(([v, t]) => `<button data-act="bgender" data-v="${v}" class="${bdraft.gender === v ? 'on' : ''}">${t}</button>`).join('')}</div>
+    <label>所在小組</label><input id="bgroup" value="${esc(bdraft.group || '')}" list="groups" autocomplete="off">
+    <datalist id="groups">${groups.map(g => `<option value="${esc(g)}">`).join('')}</datalist>
+    <label>服事崗位（可複選）</label>
+    <div class="days">${allRoles().map(r => `<button class="${bdraft.roles.includes(r) ? 'on' : ''}" data-act="brole" data-role="${esc(r)}">${esc(roleName(r))}</button>`).join('')}</div>
+    <div class="row" style="margin-top:8px"><input class="grow" id="newrole" placeholder="新增崗位名稱（例如 Drum）" autocomplete="off"><button class="mini" data-act="addRole">新增</button></div>
+    <button class="btn primary stack" data-act="saveBasic">儲存</button>
+    ${exists ? '<button class="btn danger" data-act="deleteBasic">刪除這位同工</button>' : ''}`,
+    '<button class="mini on" data-act="saveBasic">儲存</button>');
 }
 
 const WITH = { '': ['不指定', ''], prefer: ['盡量同週', 'prefer'], need: ['一定要同週', 'need'] };
@@ -830,13 +884,24 @@ const actions = {
       ['schedule', 'locked', 'pinned', 'events'].forEach(k => closed.forEach(d => delete state[k][d]));
     }
     state.extra = {}; state.info = {};
+    state.crew ||= [];
+    let added = 0;
+    r.entries.forEach(x => {
+      if (x.role === '講員') return;
+      const pos = positionOf(x.role);
+      if (!(state.roleOrder ||= []).includes(pos)) state.roleOrder.push(pos);
+      let p = matchPerson(x.name);
+      if (!p) { p = { id: newId(), name: x.name, gender: '', group: '', roles: [], pos: {} }; state.crew.push(p); added++; }
+      p.roles ||= [];
+      if (!p.roles.includes(pos)) p.roles.push(pos);
+    });
     r.entries.filter(x => state.dates.includes(x.date)).forEach(x => (state.extra[x.date] ||= []).push({ role: x.role, name: x.name }));
     state.dates.forEach(d => {
       const w = r.weeks[d];
       if (w && (w.theme || w.practice || w.songs.length)) state.info[d] = { theme: w.theme || '', practice: w.practice || '', songs: w.songs };
     });
     otherPlan = null; save(); render(); closeSheet();
-    toast(state.generated ? '已匯入。建議重新排班，已排好的班會顯示撞班警告' : '已匯入其他位置服事');
+    toast(`已匯入，新增 ${added} 位同工${state.generated ? '。建議重新排班' : ''}`);
   },
   importExtras() {
     const { entries, unknown } = Importer.parseExtras($('#extratext').value, state.dates);
@@ -976,9 +1041,60 @@ const actions = {
       ${team.map(x => `<button class="btn stack" data-act="assign" data-date="${date}" data-old="${x.id}" data-id="${id}">替換 ${esc(x.name)}</button>`).join('')}
       <button class="btn primary stack" data-act="assign" data-date="${date}" data-old="" data-id="${id}">直接加入（不替換）</button>`);
   },
-  person({ id }) {
-    draft = id ? JSON.parse(JSON.stringify(member(id))) : { id: newId(), name: '', gender: 'M', backup: false, pass: false, dates: [] };
-    draft.with ||= {};
+  pfilter({ v }) { pfilter = v; query = ''; render(); },
+  basic({ id }) { const p = person(id); bdraft = { id, name: p.name, gender: p.gender || '', group: p.group || '', roles: rolesOf(p) }; editBasic(); },
+  newPerson() { bdraft = { id: newId(), name: '', gender: '', group: '', roles: pfilter === 'all' ? [] : [pfilter] }; editBasic(); },
+  bgender({ v }, btn) { bdraft.gender = v; [...btn.parentNode.children].forEach(b => b.classList.toggle('on', b === btn)); },
+  brole({ role }, btn) {
+    const i = bdraft.roles.indexOf(role);
+    if (i >= 0) bdraft.roles.splice(i, 1); else bdraft.roles.push(role);
+    btn.classList.toggle('on');
+  },
+  addRole() {
+    const r = $('#newrole').value.trim();
+    if (!r) return;
+    bdraft.name = $('#bname').value; bdraft.group = $('#bgroup').value;
+    if (r !== 'vocal') (state.roleOrder ||= []).includes(r) || state.roleOrder.push(r);
+    if (!bdraft.roles.includes(r)) bdraft.roles.push(r);
+    editBasic();
+  },
+  saveBasic() {
+    const name = $('#bname').value.trim(), group = $('#bgroup').value.trim();
+    if (!name) return alert('請填姓名');
+    if (everyone().some(x => x.id !== bdraft.id && x.name === name)) return alert('已經有同名的人了，請加上姓或區別');
+    let p = person(bdraft.id);
+    const wasVocal = p ? isVocalP(p) : false, wantVocal = bdraft.roles.includes('vocal');
+    const others = bdraft.roles.filter(r => r !== 'vocal');
+    if (p && wasVocal && !wantVocal && !confirm(`把 ${p.name} 從 vocal 移除？他在 vocal 服事表和歷史紀錄裡的名字會拿掉，vocal 的評分和評語也會清掉。`)) return;
+    if (!p) p = { id: bdraft.id };
+    Object.assign(p, { name, gender: bdraft.gender, group, roles: others });
+    others.forEach(r => (state.roleOrder ||= []).includes(r) || state.roleOrder.push(r));
+    state.crew ||= [];
+    if (wantVocal && !isVocalP(p)) {
+      state.crew = state.crew.filter(x => x.id !== p.id);
+      state.members.push(Object.assign({ backup: false, pass: false, dates: [], with: {} }, p));
+    } else if (!wantVocal && isVocalP(p)) {
+      state.members = state.members.filter(x => x.id !== p.id);
+      [state.schedule, state.history, state.pinned].forEach(o => Object.keys(o).forEach(d => { o[d] = o[d].filter(x => x !== p.id); }));
+      state.members.forEach(m => { if (m.with) delete m.with[p.id]; });
+      state.crew.push({ id: p.id, name, gender: bdraft.gender, group, roles: others, pos: p.pos || {} });
+    } else if (!wantVocal && !state.crew.includes(p)) state.crew.push(p);
+    save(); closeSheet(); render(); toast('已儲存');
+  },
+  deleteBasic() {
+    if (!confirm(`刪除 ${bdraft.name}？服事表和歷史紀錄裡的名字也會拿掉。`)) return;
+    const id = bdraft.id;
+    state.members = state.members.filter(m => m.id !== id);
+    state.crew = (state.crew || []).filter(m => m.id !== id);
+    [state.schedule, state.history, state.pinned].forEach(o => Object.keys(o).forEach(d => { o[d] = o[d].filter(x => x !== id); }));
+    state.members.forEach(m => { if (m.with) delete m.with[id]; });
+    save(); closeSheet(); render();
+  },
+  posEdit({ id, role }) {
+    const p = person(id);
+    if (role === 'vocal') draft = JSON.parse(JSON.stringify(p));
+    else draft = { id, name: p.name, __role: role, dates: [], ...JSON.parse(JSON.stringify(rec(p, role))) };
+    draft.with ||= {}; draft.dates ||= [];
     editPerson();
   },
   choose({ field, v }, btn) {
@@ -1003,33 +1119,31 @@ const actions = {
     document.querySelectorAll('#sheet [data-act=toggleDay]').forEach(b => b.classList.toggle('on', !!v));
   },
   savePerson() {
-    draft.name = $('#pname').value.trim();
-    draft.group = $('#pgroup').value.trim();
     draft.note = $('#pnote').value.trim();
-    draft.base = Math.max(0, Math.floor(Number($('#pbase').value) || 0));
     const wmin = $('#wmin').value, wmax = $('#wmax').value;
     draft.want = wmin === '' && wmax === '' ? null : { min: wmin === '' ? null : Number(wmin), max: wmax === '' ? null : Number(wmax) };
     if (draft.want && draft.want.min != null && draft.want.max != null && draft.want.min > draft.want.max) return alert('想服事次數：最少不能比最多還多');
-    draft.flex = draft.flex && draft.dates.length >= state.dates.length;
-    if (!draft.name) return alert('請填姓名');
-    if (state.members.some(m => m.id !== draft.id && m.name === draft.name)) return alert('已經有同名的人了');
-    const i = state.members.findIndex(m => m.id === draft.id);
-    const old = i >= 0 ? state.members[i] : null;
-    if (old) {
-      const was = seasonSummary(old), now = seasonSummary(draft);
-      if (was !== now) logChange(draft, `手動調整：${was} → ${now}`);
-      else if (old.dates.join() !== draft.dates.join()) logChange(draft, '手動調整可服事日期');
-      if ((old.level || 0) !== (draft.level || 0)) logChange(draft, `評分改為 ${draft.level} 分`);
+    const role = draft.__role || 'vocal';
+    const p = person(draft.id);
+    if (role !== 'vocal') {
+      const r = rec(p, role), keep = ['pass', 'backup', 'level', 'want', 'note', 'dates'];
+      const was = `${r.pass ? 'pass' : r.backup ? '補位' : '一般'}・${(r.dates || []).length} 天・${wantText(r.want)}`;
+      keep.forEach(k => { r[k] = draft[k]; });
+      const now = `${r.pass ? 'pass' : r.backup ? '補位' : '一般'}・${(r.dates || []).length} 天・${wantText(r.want)}`;
+      if (was !== now) logChange(r, `手動調整：${was} → ${now}`);
+      save(); closeSheet(); render(); toast('已儲存');
+      return;
     }
-    if (i >= 0) state.members[i] = draft; else state.members.push(draft);
+    draft.base = Math.max(0, Math.floor(Number($('#pbase').value) || 0));
+    draft.flex = draft.flex && draft.dates.length >= state.dates.length;
+    const i = state.members.findIndex(m => m.id === draft.id);
+    const old = state.members[i];
+    const was = seasonSummary(old), now = seasonSummary(draft);
+    if (was !== now) logChange(draft, `手動調整：${was} → ${now}`);
+    else if (old.dates.join() !== draft.dates.join()) logChange(draft, '手動調整可服事日期');
+    if ((old.level || 0) !== (draft.level || 0)) logChange(draft, `評分改為 ${draft.level} 分`);
+    state.members[i] = draft;
     save(); closeSheet(); render(); toast('已儲存');
-  },
-  deletePerson() {
-    if (!confirm(`刪除 ${draft.name}？服事表和歷史紀錄裡的名字也會拿掉。只是暫停服事的話，建議改成「全不選」日期。`)) return;
-    state.members = state.members.filter(m => m.id !== draft.id);
-    [state.schedule, state.history, state.pinned].forEach(o => Object.keys(o).forEach(d => { o[d] = o[d].filter(x => x !== draft.id); }));
-    state.members.forEach(m => { if (m.with) delete m.with[draft.id]; });
-    save(); closeSheet(); render();
   },
   setSeason() {
     const start = $('#start').value, end = $('#end').value;
@@ -1073,6 +1187,8 @@ const actions = {
     const stillMissing = [];
     people.forEach(p => {
       let m = state.members.find(x => x.name === p.name);
+      const c = !m && (state.crew || []).find(x => x.name === p.name);
+      if (c) { state.crew = state.crew.filter(x => x !== c); m = Object.assign({ with: {} }, c); state.members.push(m); }
       const was = m ? seasonSummary(m) : '';
       if (m) { if (!p.note) delete p.note; Object.assign(m, p); }
       else { m = { id: newId(), with: {}, ...p }; state.members.push(m); }
@@ -1087,10 +1203,10 @@ const actions = {
     openSheet(`匯入 ${people.length} 人`, `
       <p class="sub">本季 ${state.dates.length} 週・先 pass ${passed.length} 人${flex.length ? `・可隨意安排 ${flex.length} 人（${esc(flex.join('、'))}）` : ''}</p>
       ${problems.map(p => `<div class="warn">${esc(p)}</div>`).join('')}
-      ${stillMissing.length ? `<div class="warn">還沒有性別（影響男女平衡）：${esc(stillMissing.join('、'))}。請到「人員」補上。</div>` : ''}
+      ${stillMissing.length ? `<div class="warn">還沒有性別（影響男女平衡）：${esc(stillMissing.join('、'))}。請到「同工」補上。</div>` : ''}
       ${unrated ? `<div class="warn">${unrated} 人還沒有評分（排班時暫當 3 分）。</div>` : ''}
-      <p class="sub">pass 的人本季不會排。之後有人改變主意，到「人員」改狀態就好，並會留下紀錄。</p>
-      <button class="btn primary stack" data-act="goPeople">去「人員」補性別和評分</button>
+      <p class="sub">pass 的人本季不會排。之後有人改變主意，到「同工」選 Vocal 改狀態就好，並會留下紀錄。</p>
+      <button class="btn primary stack" data-act="goPeople">去「同工」補性別和評分</button>
       <button class="btn stack" data-act="goTable">直接去服事表排班</button>`);
   },
   goPeople() { closeSheet(); actions.tab({ v: 'people' }); },

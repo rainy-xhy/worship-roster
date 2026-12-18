@@ -180,3 +180,12 @@ header .leg{animation:none}
 .songs b{margin-right:8px;color:var(--sub);font-weight:700}
 .songs a{color:#a4512c;text-decoration:underline;text-underline-offset:3px}
 .songs i{font-style:normal;color:var(--sub)}
+
+.filters{display:flex;gap:8px;overflow-x:auto;padding:2px 4px 10px;margin:0 -4px;-webkit-overflow-scrolling:touch}
+.filters button{flex:none;white-space:nowrap;padding:0 14px;min-height:38px;border-radius:19px;background:var(--soft);color:var(--sub);font-weight:700}
+.filters button.on{background:var(--accent);color:#fff}
+.filters button span{margin-left:6px;font-size:12px;opacity:.75}
+.pos{display:flex;gap:12px;padding:8px 0;border-top:1px dashed var(--line)}
+.pos .role{flex:0 0 76px;color:var(--sub);font-size:14px;padding-top:1px}
+.pos .who{font-size:16px;font-weight:600;line-height:1.5}
+.pos .me{color:var(--accent);background:var(--accent-soft);padding:0 6px;border-radius:6px}
