@@ -21,7 +21,7 @@ function defaultState() {
   const start = iso(new Date(now.getFullYear(), q * 3, 1));
   const end = iso(new Date(now.getFullYear(), q * 3 + 3, 0));
   // schedule 是本季；history 是以前各季
-  return { start, end, dates: saturdays(start, end), members: [], schedule: {}, history: {}, locked: {}, pinned: {}, events: {}, extra: {}, info: {}, crew: [], roleOrder: [], sheetUrl: '', otherUrl: '', generated: false, day: 6, backupOnce: true, seed: 1 };
+  return { start, end, dates: saturdays(start, end), members: [], schedule: {}, history: {}, locked: {}, pinned: {}, events: {}, extra: {}, info: {}, crew: [], roleOrder: [], leaders: {}, accounts: {}, sheetUrl: '', otherUrl: '', generated: false, day: 6, backupOnce: true, seed: 1 };
 }
 
 let state = defaultState();
@@ -245,8 +245,19 @@ const VIEW_KEY = 'worship-view-id', PUB_KEY = 'worship-pub', ME_KEY = 'worship-m
   if (v && /^[\w-]+$/.test(v)) localStorage.setItem(VIEW_KEY, v);
 }
 const viewId = () => localStorage.getItem(VIEW_KEY);
-const leaderReal = () => syncOn() || state.members.length > 0 || localStorage.getItem(LEADER_KEY) === '1';
+// 登入身分（存在這支手機）：{ id, name, group, kind: 'member' | 'leader' }
+const IDENT_KEY = 'worship-id';
+let ident = null;
+try { ident = JSON.parse(localStorage.getItem(IDENT_KEY)); } catch (e) { /* 尚未登入 */ }
+const saveIdent = () => (ident ? localStorage.setItem(IDENT_KEY, JSON.stringify(ident)) : localStorage.removeItem(IDENT_KEY));
+const hasLocalData = () => state.members.length > 0 || (state.crew || []).length > 0;
+const leaderOf = id => (state.leaders || {})[id];       // 'admin' 或 崗位名（該崗位總召）
+const leaderReal = () => !!(ident && ident.kind === 'leader');
 const isLeader = () => leaderReal() && !sessionStorage.getItem('as-member');
+const isAdmin = () => leaderReal() && leaderOf(ident.id) === 'admin';
+const canRole = r => isAdmin() || (leaderReal() && leaderOf(ident.id) === r);
+let login = { step: 'name', input: '', cands: [], person: null, err: '' };
+const resetLogin = () => { login = { step: 'name', input: '', cands: [], person: null, err: '' }; };
 let pub = null;
 try { pub = JSON.parse(localStorage.getItem(PUB_KEY)); } catch (e) { /* 沒有快取 */ }
 let pubState = '';
@@ -256,6 +267,7 @@ function buildPub() {
   const ex = state.extra || {};
   return {
     at: Date.now(), start: state.start, end: state.end,
+    r: everyone().map(p => [p.name, p.group || '', leaderOf(p.id) || '']),
     weeks: state.dates.map(d => ({
       d, e: state.events[d] || '', th: (state.info[d] || {}).theme || '', pr: (state.info[d] || {}).practice || '', g: (state.info[d] || {}).songs || [],
       t: (state.schedule[d] || []).map(member).filter(Boolean).map(m => m.name),
@@ -288,16 +300,58 @@ async function loadPub() {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) loadPub(); });
 
-const leaderLoginHtml = () => `<details><summary>團長登入</summary>
-  <p class="sub">團長私訊給你的「設定碼」整段貼上。團員不用登入。</p>
-  <textarea id="logincode" placeholder="貼上設定碼"></textarea>
-  <button class="btn primary stack" data-act="leaderLogin">登入</button>
-  <button class="btn stack" data-act="leaderNew">我是團長，第一次使用（還沒有雲端）</button></details>`;
+// ===== 登入：每個人第一次都要輸入姓名 =====
+function rosterSource() {
+  if (hasLocalData()) return everyone().map(p => ({ id: p.id, name: p.name, group: p.group || '', leader: leaderOf(p.id) || '' }));
+  if (pub && pub.r) return pub.r.map(([name, group, ld]) => ({ id: null, name, group, leader: ld || '' }));
+  return null;
+}
+function lookup(input) {
+  const src = rosterSource(), q = input.trim();
+  if (!src) return null;
+  const exact = src.filter(p => p.name === q);
+  if (exact.length === 1) return { list: exact, sure: true };
+  if (exact.length > 1) return { list: exact, sure: false };
+  return { list: q.length >= 2 ? src.filter(p => p.name.includes(q)) : [], sure: false };
+}
+async function hashPw(pw, salt) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(salt + ':' + pw));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+const whoLabel = p => `${esc(p.name)}${p.group ? `<span class="sub">　${esc(p.group)}</span>` : ''}${p.leader ? '<span class="tag">總召</span>' : ''}`;
 
-function viewLanding() {
-  return head('vocal 服事表', '新竹靈糧堂 青崇敬拜團') + `<div class="card"><h2>團員</h2>
-    <p class="sub">請用團長傳給你的「團員連結」打開，不用登入就能看服事表。</p></div>
-    <div class="card">${leaderLoginHtml()}</div>`;
+function viewLogin() {
+  const L = login, src = rosterSource();
+  let body;
+  if (L.step === 'name') {
+    body = `<h2>請輸入你的姓名</h2>
+      <p class="sub">用姓名登入。打全名最準；如果有同名的人，或只打了名字（例如「皓予」），下一步會讓你選是哪一位。</p>
+      ${src ? '' : `<div class="warn">${viewId() ? (pubState === 'offline' ? '讀不到名單，請確認網路後重新開啟。' : pubState === 'empty' ? '團長還沒有發布名單，請稍後再試。' : '讀取名單中…') : '請用團長傳給你的「團員連結」打開這個網頁。'}</div>`}
+      <input id="lname" value="${esc(L.input)}" placeholder="姓名" autocomplete="off" ${src ? '' : 'disabled'}>
+      ${L.err ? `<div class="warn">${esc(L.err)}</div>` : ''}
+      <button class="btn primary stack" data-act="loginName" ${src ? '' : 'disabled'}>登入</button>`;
+  } else if (L.step === 'pick') {
+    body = `<h2>你是哪一位？</h2><p class="sub">有好幾位符合「${esc(L.input)}」，請點你自己。</p>
+      ${L.cands.map((p, i) => `<button class="member" data-act="loginPick" data-i="${i}"><span class="grow"><span class="name">${whoLabel(p)}</span></span><span class="go">›</span></button>`).join('')}
+      <button class="btn stack" data-act="loginBack">重新輸入</button>`;
+  } else if (L.step === 'code') {
+    body = `<h2>${esc(L.person.name)}，你是總召</h2>
+      <p class="sub">第一次在這支手機登入，請貼上管理員私訊給你的「設定碼」。</p>
+      <textarea id="logincode" placeholder="貼上設定碼"></textarea>
+      ${L.err ? `<div class="warn">${esc(L.err)}</div>` : ''}
+      <button class="btn primary stack" data-act="loginCode">連線</button>
+      <button class="btn stack" data-act="loginBack">我不是 ${esc(L.person.name)}</button>`;
+  } else {
+    const has = !!((state.accounts || {})[L.person.id]);
+    body = `<h2>${esc(L.person.name)}</h2>
+      <p class="sub">${has ? '請輸入密碼。忘記密碼請找管理員重設。' : '第一次登入，請設定一組密碼（至少 4 個字）。忘記時管理員可以幫你重設。'}</p>
+      <input id="lpw" type="password" placeholder="密碼" autocomplete="${has ? 'current-password' : 'new-password'}">
+      ${has ? '' : '<input id="lpw2" type="password" placeholder="再輸入一次密碼" style="margin-top:8px" autocomplete="new-password">'}
+      ${L.err ? `<div class="warn">${esc(L.err)}</div>` : ''}
+      <button class="btn primary stack" data-act="loginPw">${has ? '登入' : '設定密碼並登入'}</button>
+      <button class="btn stack" data-act="loginBack">我不是 ${esc(L.person.name)}</button>`;
+  }
+  return head('vocal 服事表', '新竹靈糧堂 青崇敬拜團') + `<div class="card">${body}</div>`;
 }
 
 // 團員版：每個崗位一樣大。講員 → Vocal → 其他崗位（照總表順序）
@@ -315,21 +369,21 @@ function posRows(w, me) {
 
 function viewMember() {
   const preview = leaderReal();
+  const me0 = ident ? ident.name : '';
   const data = preview ? buildPub() : pub;
   let h = head('vocal 服事表', data && data.weeks.length ? `${data.start.slice(0, 4)} 年 ${md(data.weeks[0].d)} – ${md(data.weeks[data.weeks.length - 1].d)}` : '團員版');
+  h += `<p class="sub" style="margin:0 4px 10px">登入：<b>${esc(me0)}</b>${ident.group ? '（' + esc(ident.group) + '）' : ''}　<button class="mini" data-act="logout">不是我／登出</button></p>`;
   if (preview) h += `<div class="ok">預覽中：這是團員看到的樣子 <button class="mini" data-act="backLeader">回到團長版</button></div>`;
-  if (!data) return h + `<div class="card sub">${pubState === 'offline' ? '讀不到服事表，請確認網路後重新開啟。' : pubState === 'empty' ? '團長還沒有發布服事表，請稍後再看。' : '讀取中…'}</div>` + (preview ? '' : `<div class="card">${leaderLoginHtml()}</div>`);
+  if (!data) return h + `<div class="card sub">${pubState === 'offline' ? '讀不到服事表，請確認網路後重新開啟。' : pubState === 'empty' ? '團長還沒有發布服事表，請稍後再看。' : '讀取中…'}</div>` + '';
   const all = [...new Set(data.weeks.flatMap(w => w.t.concat(w.s, w.x.map(y => y[1]))))];
   // 同一個人在不同表上可能寫全名或只寫名字：留全名
-  const names = all.filter(n => !all.some(o => o !== n && o.length > n.length && o.endsWith(n))).sort((a, b) => a.localeCompare(b, 'zh-Hant'));
-  const me = localStorage.getItem(ME_KEY) || '';
+  const me = me0;
   const today = iso(new Date());
   const roles = w => (me ? w.t.filter(n => n === me).map(() => 'vocal').concat(w.x.filter(y => sameName(y[1], me)).map(y => y[0])) : []);
   const mine = data.weeks.filter(w => roles(w).length);
   const nextMine = mine.find(w => w.d >= today);
   const next = data.weeks.find(w => w.d >= today);
-  h += `<div class="card"><label style="margin-top:0">我是</label>
-    <select id="me"><option value="">（選你的名字，會標出你的服事）</option>${names.map(n => `<option ${n === me ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+  h += `<div class="card">
     ${me ? (nextMine ? `<div class="ok" style="margin-top:12px">你的下一次服事：<b>${md(nextMine.d)}（六）${esc(roles(nextMine).join('、'))}</b>${nextMine.t.includes(me) ? '・和 ' + esc(nextMine.t.filter(n => n !== me).join('、') || '—') : ''}</div>`
       : `<div class="warn" style="margin-top:12px">本季接下來沒有排到你${mine.length ? '' : '（本季目前沒有）'}。</div>`) : ''}
     ${me ? `<label>提醒（加入行事曆）</label><div class="two"><select id="lead">${[[0, '當天'], [1, '前 1 天'], [2, '前 2 天'], [3, '前 3 天'], [5, '前 5 天'], [7, '前 1 週'], [14, '前 2 週']].map(([v, t]) => `<option value="${v}" ${String(v) === (localStorage.getItem('worship-lead') || '2') ? 'selected' : ''}>${t}提醒</option>`).join('')}</select>
@@ -344,14 +398,14 @@ function viewMember() {
       ${w.s.length ? `<p class="sub" style="margin:8px 0 0">備用：${esc(w.s.join('、'))}</p>` : ''}</div>`;
   });
   h += `<p class="sub" style="text-align:center">${preview ? '' : `更新於 ${stamp(data.at)}　`}若要換班，請直接聯絡團長。</p>`;
-  return h + (preview ? '' : `<div class="card">${leaderLoginHtml()}</div>`);
+  return h;
 }
 
 function render() {
-  if (!isLeader()) {
+  if (!ident || !isLeader()) {
     $('#nav').innerHTML = '';
     $('#main').className = '';
-    $('#main').innerHTML = (viewId() || leaderReal() ? viewMember() : viewLanding()) + FOOTER;
+    $('#main').innerHTML = (ident ? viewMember() : viewLogin()) + FOOTER;
     return;
   }
   $('#nav').innerHTML = [['table', '服事表'], ['people', '同工'], ['data', '設定']]
@@ -367,8 +421,16 @@ const FOOTER = aboutHtml() + '<footer><span>新竹靈糧堂</span><span>青崇�
 const season = () => state.dates.length ? `${state.start.slice(0, 4)} 年 ${md(state.dates[0])} – ${md(state.dates[state.dates.length - 1])}・${state.dates.length} 週` : '尚未設定日期';
 const avatar = m => `<span class="avatar ${m.gender || ''}">${esc([...m.name].slice(-1)[0] || '?')}</span>`;
 
+function accountCard() {
+  const k = leaderOf(ident.id);
+  return `<div class="card"><h2>帳號</h2><p class="sub">登入：<b>${esc(ident.name)}</b>・${k === 'admin' ? '管理員' : k ? esc(roleName(k)) + ' 總召' : '總召'}</p>
+    <button class="btn stack" data-act="logout">登出</button></div>`;
+}
+
 function viewTable() {
   let h = head('vocal 服事表', season());
+  if (!canRole('vocal')) return h + `<div class="card"><h2>${esc(roleName(leaderOf(ident.id) || ''))} 總召</h2>
+    <p class="sub">目前排班功能先開放 Vocal。你的崗位的排班會在之後加入；現在可以到「同工」看和調整你崗位的同工資料。</p></div>`;
   if (!state.members.length) return h + `<div class="card"><h2>還沒有人員</h2>
     <p class="sub">可以先載入示範資料試用，或到「設定」匯入表單回覆。</p>
     <button class="btn primary" data-act="demo">載入示範資料</button>
@@ -458,7 +520,8 @@ function viewPeople() {
 }
 
 function viewData() {
-  let h = head('設定', '日期、匯入與備份') + `
+  if (!isAdmin()) return head('設定', '帳號') + accountCard();
+  let h = head('設定', '日期、匯入與備份') + accountCard() + `
   <div class="card"><h2>本季青崇（週六）</h2>
     <label>開始</label><input type="date" id="start" value="${state.start}">
     <label>結束</label><input type="date" id="end" value="${state.end}">
@@ -724,33 +787,80 @@ function editBasic() {
     <label>服事崗位（可複選）</label>
     <div class="days">${allRoles().map(r => `<button class="${bdraft.roles.includes(r) ? 'on' : ''}" data-act="brole" data-role="${esc(r)}">${esc(roleName(r))}</button>`).join('')}</div>
     <div class="row" style="margin-top:8px"><input class="grow" id="newrole" placeholder="新增崗位名稱（例如 Drum）" autocomplete="off"><button class="mini" data-act="addRole">新增</button></div>
+    ${isAdmin() ? `<label>登入身分（只有管理員能設定）</label>
+    <select id="bleader"><option value="">一般同工（只能看服事表）</option><option value="admin" ${leaderOf(bdraft.id) === 'admin' ? 'selected' : ''}>管理員</option>${allRoles().map(r => `<option value="${esc(r)}" ${leaderOf(bdraft.id) === r ? 'selected' : ''}>${esc(roleName(r))} 總召</option>`).join('')}</select>
+    <p class="sub">總召要先把設定碼私訊給他，他第一次登入時會自己設定密碼。${(state.accounts || {})[bdraft.id] ? '' : ''}</p>
+    ${(state.accounts || {})[bdraft.id] ? `<button class="btn stack" data-act="resetPw" data-id="${bdraft.id}">重設他的密碼</button>` : ''}` : ''}
     <button class="btn primary stack" data-act="saveBasic">儲存</button>
-    ${exists ? '<button class="btn danger" data-act="deleteBasic">刪除這位同工</button>' : ''}`,
+    ${exists ? '<button class="btn danger stack" data-act="deleteBasic">刪除這位同工</button>' : ''}`,
     '<button class="mini on" data-act="saveBasic">儲存</button>');
 }
 
 const WITH = { '': ['不指定', ''], prefer: ['盡量同週', 'prefer'], need: ['一定要同週', 'need'] };
 const withRow = x => { const k = (draft.with || {})[x.id] || ''; return `<button class="${k}" data-act="cycleWith" data-id="${x.id}"><span>${esc(x.name)}<span class="sub">${x.group ? '・' + esc(x.group) : ''}</span></span><b>${WITH[k][0]}</b></button>`; };
 
-// 排班動畫：薩摩耶和白鶴繞著大家跑（不可跳過）
+// 排班動畫：四子棋（男生一色、女生一色，隨機掉落，連成四子有特效）。下方白鶴與薩摩耶原地奔跑，前方是十字架
 function playShuffle(done) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return done();
+  const COLS = 7, ROWS = 6, TOTAL = 5400, DROP = 500;
+  // 先把整局模擬好：每顆棋子的顏色、落在哪一欄，以及第一次連成四子的時間點
+  const pool = state.members.map(m => (m.gender === 'M' || m.gender === 'F' ? m.gender : 'N'));
+  while (pool.length < 14) pool.push(pool[pool.length % Math.max(1, state.members.length)] || 'M');
+  for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+  const colors = pool.slice(0, 28);
+  const grid = Array.from({ length: COLS }, () => []);
+  const run = (col, row, color) => {            // 這顆棋子放下後，四個方向各連幾顆
+    let best = { n: 1, cells: [[col, row]] };
+    [[1, 0], [0, 1], [1, 1], [1, -1]].forEach(([dc, dr]) => {
+      const cells = [[col, row]];
+      for (const sgn of [1, -1]) for (let k = 1; k < 4; k++) {
+        const c = col + dc * k * sgn, r = row + dr * k * sgn;
+        if (c < 0 || c >= COLS || r < 0 || grid[c][r] !== color) break;
+        cells.push([c, r]);
+      }
+      if (cells.length > best.n) best = { n: cells.length, cells };
+    });
+    return best;
+  };
+  const plays = [];
+  let win = null;
+  for (const color of colors) {
+    const open = grid.map((g, c) => c).filter(c => grid[c].length < ROWS);
+    if (!open.length) break;
+    let col = open[Math.floor(Math.random() * open.length)];
+    if (Math.random() < 0.5) {                  // 有時候「聰明」一點，讓連線比較常出現
+      const scored = open.map(c => [c, run(c, grid[c].length, color).n]).sort((a, b) => b[1] - a[1]);
+      if (scored[0][1] >= 3) col = scored[0][0];
+    }
+    const row = grid[col].length;
+    grid[col][row] = color;
+    plays.push({ col, row, color });
+    const r = run(col, row, color);
+    if (r.n >= 4) { win = { at: plays.length - 1, cells: r.cells }; break; }
+  }
+  const gap = Math.min(300, 3900 / Math.max(plays.length, 1));
+  const cell = (col, row) => `left:calc(var(--c)*${col});top:calc(var(--c)*${ROWS - 1 - row});--r:${ROWS - 1 - row}`;
+  const pieces = plays.map((p, i) => `<div class="pc ${p.color}" data-c="${p.col}" data-r="${p.row}" style="${cell(p.col, p.row)};animation-delay:${(i * gap).toFixed(0)}ms"><i></i></div>`).join('');
   const box = document.createElement('div');
   box.className = 'loading';
-  const n = state.members.length;
-  const faces = state.members.map((m, i) => { // 葵花排列，讓大家均勻站在星球上
-    const r = n > 1 ? Math.sqrt((i + .5) / n) * 36 : 0, a = i * 2.39996;
-    return `<span class="${m.gender}" style="left:${50 + r * Math.cos(a)}%;top:${50 + r * Math.sin(a)}%;animation-delay:-${(i % 5) * .17}s">${esc([...m.name].slice(-1)[0])}</span>`;
-  }).join('');
-  // 順時針繞圈：音符在最前面，薩摩耶追音符，白鶴在後面追薩摩耶（角度愈大愈前面）
-  const lap = 3;
-  const at = deg => `animation-delay:-${((((deg % 360) + 360) % 360) / 360 * lap).toFixed(3)}s`;
-  const riders = [[-48, 'crane', Art.flyCrane()], [0, 'dog', Art.runDog()], [46, 'note', '♪'], [78, 'note b', '♫']]
-    .map(([deg, kind, html]) => `<div class="runner" style="--lap:${lap}s;${at(deg)}"><div class="rider ${kind}">${html}</div></div>`).join('');
-  box.innerHTML = `<div class="world"><div class="planet">${faces}</div>${riders}</div>`;
+  box.innerHTML = `<div class="c4"><div class="pcs">${pieces}</div><div class="grid"></div></div>
+    <div class="road"><div class="bush"></div><div class="ground"></div><div class="dashes"></div>
+      <div class="rider crane">${Art.flyCrane()}</div><div class="rider dog">${Art.runDog()}</div>
+      <svg class="cross" viewBox="0 0 54 112"><rect x="21" y="2" width="12" height="108" rx="3" fill="#d9a441"/><rect x="3" y="26" width="48" height="12" rx="3" fill="#d9a441"/><rect x="24" y="6" width="3" height="100" fill="#f4d58a" opacity=".7"/><rect x="7" y="29" width="40" height="3" fill="#f4d58a" opacity=".7"/></svg></div>`;
   document.body.append(box);
+  if (win) {
+    setTimeout(() => {
+      const c4 = box.querySelector('.c4');
+      win.cells.forEach(([c, r]) => { const el = box.querySelector(`.pc[data-c="${c}"][data-r="${r}"]`); if (el) el.classList.add('win'); });
+      const pt = ([c, r]) => [(c + .5) / COLS * 100, (ROWS - 1 - r + .5) / ROWS * 100];
+      const xs = win.cells.map(pt).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const [x1, y1] = xs[0], [x2, y2] = xs[xs.length - 1];
+      c4.insertAdjacentHTML('beforeend', `<svg class="line" viewBox="0 0 100 100" preserveAspectRatio="none"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" vector-effect="non-scaling-stroke"/></svg>`);
+      for (let k = 0; k < 10; k++) c4.insertAdjacentHTML('beforeend', `<span class="spark" style="left:${x1 + (x2 - x1) * k / 9}%;top:${y1 + (y2 - y1) * k / 9}%;--dx:${(Math.random() - .5) * 90}px;--dy:${(Math.random() - .8) * 80}px;animation-delay:${k * 40}ms">✦</span>`);
+    }, plays.length * gap + DROP - 60);
+  }
   const finish = () => { if (!box.isConnected) return; box.remove(); done(); };
-  setTimeout(finish, 5200);
+  setTimeout(finish, TOTAL);
 }
 
 function scheduleText() {
@@ -806,7 +916,7 @@ const actions = {
     copy(`青崇 vocal 服事表（團員版，不用登入）：\n${base}?v=${id}\n用 Safari 打開後，點下面的分享鈕 →「加入主畫面」，之後就像 App 一樣打開。`);
   },
   ics() {
-    const data = isLeader() ? null : (leaderReal() ? buildPub() : pub), me = localStorage.getItem(ME_KEY) || '';
+    const data = leaderReal() ? buildPub() : pub, me = ident ? ident.name : '';
     const d2 = data || (pub || buildPub());
     const lead = Number(localStorage.getItem('worship-lead') || 2);
     const pad = n => String(n).padStart(2, '0');
@@ -829,16 +939,60 @@ const actions = {
   },
   asMember() { sessionStorage.setItem('as-member', '1'); render(); window.scrollTo(0, 0); },
   backLeader() { sessionStorage.removeItem('as-member'); render(); },
-  async leaderLogin() {
+  loginName() {
+    login.input = $('#lname').value.trim();
+    login.err = '';
+    const r = lookup(login.input);
+    if (!login.input) login.err = '請輸入姓名';
+    else if (!r || !r.list.length) login.err = `找不到「${login.input}」。請輸入全名；還是找不到請聯絡團長。`;
+    if (login.err) return render();
+    if (r.sure) return actions.loginChoose(r.list[0]);
+    login.cands = r.list; login.step = 'pick'; render();
+  },
+  loginPick({ i }) { actions.loginChoose(login.cands[Number(i)]); },
+  loginBack() { resetLogin(); render(); },
+  loginChoose(p) {
+    let leader = !!p.leader;
+    // 這支手機上有資料、但還沒有任何管理員：第一個登入的人就是管理員
+    if (hasLocalData() && p.id && !Object.values(state.leaders || {}).includes('admin')) {
+      if (!confirm(`目前還沒有管理員。要把「${p.name}」設為管理員嗎？`)) return;
+      (state.leaders ||= {})[p.id] = 'admin'; save(); leader = true;
+    }
+    if (!leader) { ident = { id: p.id, name: p.name, group: p.group, kind: 'member' }; saveIdent(); resetLogin(); render(); return; }
+    login.person = p;
+    login.step = hasLocalData() && p.id ? 'pw' : 'code';
+    login.err = '';
+    render();
+  },
+  async loginCode() {
     try {
       const c = JSON.parse(decodeURIComponent(escape(atob($('#logincode').value.trim().replace(/^青崇同步[:：]/, '')))));
       if (!c.u || !c.t) throw new Error('bad');
       sync = { url: c.u, token: c.t, base: 0 }; saveSync();
-    } catch (e) { return alert('設定碼不對，請整段複製貼上'); }
-    localStorage.setItem(LEADER_KEY, '1');
+    } catch (e) { login.err = '設定碼不對，請整段複製貼上'; return render(); }
     await finishConnect();
+    const p = everyone().find(x => x.name === login.person.name);
+    if (!hasLocalData() || !p) { login.err = '連線成功，但讀不到你的資料。請向管理員確認。'; return render(); }
+    login.person = { ...login.person, id: p.id }; login.step = 'pw'; login.err = ''; render();
   },
-  leaderNew() { localStorage.setItem(LEADER_KEY, '1'); tab = 'data'; render(); },
+  async loginPw() {
+    const id = login.person.id, acc = (state.accounts || {})[id], pw = $('#lpw').value;
+    if (!acc) {
+      if (pw.length < 4) { login.err = '密碼至少 4 個字'; return render(); }
+      if (pw !== $('#lpw2').value) { login.err = '兩次輸入的密碼不一樣'; return render(); }
+      const salt = randomToken().slice(0, 12);
+      (state.accounts ||= {})[id] = { salt, hash: await hashPw(pw, salt) };
+      save();
+    } else if (await hashPw(pw, acc.salt) !== acc.hash) { login.err = '密碼不對'; return render(); }
+    const p = person(id);
+    ident = { id, name: login.person.name, group: (p && p.group) || login.person.group || '', kind: 'leader' }; saveIdent();
+    resetLogin(); tab = 'table'; render();
+  },
+  logout() { ident = null; saveIdent(); sessionStorage.removeItem('as-member'); resetLogin(); render(); window.scrollTo(0, 0); },
+  resetPw({ id }) {
+    if (!confirm('重設這位的密碼？他下次登入時要重新設定。')) return;
+    delete state.accounts[id]; save(); toast('已重設');
+  },
   syncScriptUpdate() { copy(syncScript(sync.token)); },
   syncCode() { copy('青崇同步：' + syncCodeText()); },
   syncOff() { if (!confirm('關閉這支手機的同步？雲端上的資料會保留。')) return; sync = null; saveSync(); render(); },
@@ -1079,6 +1233,12 @@ const actions = {
       state.members.forEach(m => { if (m.with) delete m.with[p.id]; });
       state.crew.push({ id: p.id, name, gender: bdraft.gender, group, roles: others, pos: p.pos || {} });
     } else if (!wantVocal && !state.crew.includes(p)) state.crew.push(p);
+    if (isAdmin() && $('#bleader')) {
+      const v = $('#bleader').value, was = leaderOf(p.id);
+      if (was === 'admin' && v !== 'admin' && Object.values(state.leaders).filter(x => x === 'admin').length <= 1) alert('至少要保留一位管理員，這個人的身分沒有改。');
+      else if (v) (state.leaders ||= {})[p.id] = v;
+      else if (state.leaders) delete state.leaders[p.id];
+    }
     save(); closeSheet(); render(); toast('已儲存');
   },
   deleteBasic() {
@@ -1091,6 +1251,7 @@ const actions = {
     save(); closeSheet(); render();
   },
   posEdit({ id, role }) {
+    if (!canRole(role)) return alert(`${roleName(role)} 崗位的評分、可服事時間和評語，只有 ${roleName(role)} 總召和管理員看得到、改得到。`);
     const p = person(id);
     if (role === 'vocal') draft = JSON.parse(JSON.stringify(p));
     else draft = { id, name: p.name, __role: role, dates: [], ...JSON.parse(JSON.stringify(rec(p, role))) };
