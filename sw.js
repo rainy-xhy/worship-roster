@@ -1,5 +1,5 @@
 // 離線使用：有網路時一律抓最新版（不用瀏覽器暫存），沒網路時用快取
-const CACHE = 'roster-v31';
+const CACHE = 'roster-v32';
 const FILES = ['./', 'index.html', 'app.js', 'scheduler.js', 'importer.js', 'demo.js', 'art.js', 'about.js', 'config.js', 'style.css', 'form.html', 'form.js', 'manifest.json', 'icon-180.png', 'img/cross.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => Promise.all(FILES.map(f => fetch(new Request(f, { cache: 'reload' })).then(r => r.ok && c.put(f, r)).catch(() => {})))).then(() => self.skipWaiting())));
 // 新版接手時：清掉舊快取，並讓已開著的頁面自己重新載入一次，這樣按一次重新整理就是最新版

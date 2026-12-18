@@ -1,5 +1,5 @@
 const KEY = 'worship-roster-v1';
-const BUILD = 31;   // 每次發新版和 version.json、sw.js 一起加 1
+const BUILD = 32;   // 每次發新版和 version.json、sw.js 一起加 1
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const G = { M: '男', F: '女' };
@@ -855,7 +855,7 @@ function playShuffle(done) {
   }
   const gap = Math.min(300, 3900 / Math.max(plays.length, 1));
   const cell = (col, row) => `left:calc(var(--c)*${col});top:calc(var(--c)*${ROWS - 1 - row});--r:${ROWS - 1 - row}`;
-  const pieces = plays.map((p, i) => `<div class="pc ${p.color}" data-c="${p.col}" data-r="${p.row}" style="${cell(p.col, p.row)};animation-delay:${(i * gap).toFixed(0)}ms"><i>${esc(p.ch)}</i></div>`).join('');
+  const pieces = plays.map((p, i) => `<div class="pc g${p.color}" data-c="${p.col}" data-r="${p.row}" style="${cell(p.col, p.row)};animation-delay:${(i * gap).toFixed(0)}ms"><i>${esc(p.ch)}</i></div>`).join('');
   const box = document.createElement('div');
   box.className = 'loading';
   box.innerHTML = `<div class="c4"><div class="pcs">${pieces}</div><div class="grid"></div></div>
