@@ -28,7 +28,9 @@
       dates: find(/日期|哪幾天|哪些天|哪天|可以.*(服事|主日)|date/i),
       mode: find(/補位|服事方式|意願/),
       group: find(/小組|group/i),
-      note: find(/注意|備註|note/i)
+      note: find(/注意|備註|note/i),
+      want: find(/次數|幾次|想服事/),
+      stamp: find(/時間戳記|timestamp/i)
     };
   }
 
@@ -54,23 +56,91 @@
     return { dates: [...found].sort(), unknown };
   }
 
-  // 同一人填兩次，以後面那次為準
+  // "都可以" → null；"2次, 3次" → {min:2,max:3}；"1次" → {min:1,max:1}
+  function parseWant(value) {
+    const v = (value || '').trim();
+    if (!v || /都可以|不限|隨意|皆可/.test(v)) return null;
+    const nums = [...v.matchAll(/(\d+)\s*(?:次|天|週|周)?/g)].map(m => Number(m[1]));
+    return nums.length ? { min: Math.min(...nums), max: Math.max(...nums) } : null;
+  }
+
+  // 表單日期沒寫年份：以回覆時間（時間戳記）推斷。月份比回覆月份小就是隔年
+  function stampYM(text) {
+    const m = (text || '').match(/(\d{4})[\/\-.](\d{1,2})/);
+    return m ? { y: Number(m[1]), m: Number(m[2]) } : null;
+  }
+  // 掃過所有回覆，回傳填到的完整日期（YYYY-MM-DD，排序、不重複）
+  function findDates(rows, cols, fallbackYear) {
+    const set = new Set();
+    rows.slice(1).forEach(r => {
+      const st = cols.stamp >= 0 ? stampYM(r[cols.stamp]) : null;
+      const re = /(?:(\d{4})\s*[\/\-.年]\s*)?(\d{1,2})\s*[\/\-.月]\s*(\d{1,2})/g;
+      let m;
+      const text = r[cols.dates] || '';
+      while ((m = re.exec(text))) {
+        const mo = Number(m[2]), da = Number(m[3]);
+        if (mo < 1 || mo > 12 || da < 1 || da > 31) continue;
+        const y = m[1] ? Number(m[1]) : st ? st.y + (mo < st.m ? 1 : 0) : fallbackYear;
+        set.add(`${y}-${String(mo).padStart(2, '0')}-${String(da).padStart(2, '0')}`);
+      }
+    });
+    return [...set].sort();
+  }
+
+  // 同一人填兩次，以後面那次為準（並提醒）
   function readResponses(rows, cols, seasonDates) {
     const people = new Map(), problems = [];
     rows.slice(1).forEach((r, i) => {
       const name = (r[cols.name] || '').trim();
       if (!name) return;
-      const gender = parseGender(r[cols.gender] || '');
-      if (!gender) problems.push(`${name}：看不出性別（第 ${i + 2} 列），先當作男生，請到「人員」修改`);
-      const { dates, unknown } = parseDates(r[cols.dates] || '', seasonDates);
+      const raw = r[cols.dates] || '';
+      const gender = cols.gender >= 0 ? parseGender(r[cols.gender] || '') : null;
+      const pass = /pass|先不|這[一]?季不|休息/i.test(raw);
+      const flex = /隨意安排|都可以排|全部都可以/.test(raw);
+      let { dates, unknown } = parseDates(raw, seasonDates);
+      if (flex) dates = seasonDates.slice();
       if (unknown.length) problems.push(`${name}：這些日期不在本季：${unknown.join('、')}`);
-      if (!dates.length) problems.push(`${name}：沒有讀到任何可服事日期`);
+      if (pass && flex) problems.push(`${name}：同時勾了「先 pass」和「可以隨意安排」，先當作 pass，請確認`);
+      if (pass && dates.length && !flex) problems.push(`${name}：勾了 pass 又填了日期，先當作 pass，請確認`);
+      if (!pass && !dates.length) problems.push(`${name}：沒有讀到任何可服事日期`);
       const backup = cols.mode >= 0 && parseBackup(r[cols.mode] || '', rows[0][cols.mode] || '');
-      const person = { name, gender: gender || 'M', backup, dates };
-      for (const k of ['group', 'note']) { const v = cols[k] >= 0 ? (r[cols[k]] || '').trim() : ''; if (v) person[k] = v; }
+      const want = cols.want >= 0 ? parseWant(r[cols.want]) : null;
+      const person = { name, backup, pass, flex, dates: pass ? [] : dates, want };
+      if (gender) person.gender = gender;
+      for (const k of ['group', 'note']) {
+        let v = cols[k] >= 0 ? (r[cols[k]] || '').trim() : '';
+        if (k === 'group' && /^(無|沒有|none)$/i.test(v)) v = '';
+        if (v) person[k] = v;
+      }
+      if (people.has(name)) problems.push(`${name}：填了兩次，以最後一次為準（第 ${i + 2} 列）。前一次填的日期：${people.get(name).dates.map(d => +d.slice(5, 7) + '/' + +d.slice(8)).join('、') || '無'}`);
       people.set(name, person);
     });
-    return { people: [...people.values()], problems };
+    const noGender = [...people.values()].filter(p => !p.gender).map(p => p.name);
+    return { people: [...people.values()], problems, noGender };
+  }
+
+  // 其他服事（講員、樂器…）。兩種貼法都可以：
+  //  ① 試算表整塊：第一列「日期、講員、鼓、吉他…」，每列一個日期，格子裡是人名
+  //  ② 一行一筆：「4/3 講員 王牧師」
+  function parseExtras(text, seasonDates) {
+    const entries = [], unknown = [];
+    const names = v => v.split(/[、,，\/＆&+]|\s{2,}|\n/).map(x => x.trim()).filter(Boolean);
+    const add = (dateText, role, who) => {
+      const { dates, unknown: bad } = parseDates(dateText, seasonDates);
+      if (!dates.length) { if (bad.length || dateText.trim()) unknown.push(dateText.trim()); return; }
+      names(who).forEach(name => entries.push({ date: dates[0], role: role.trim(), name }));
+    };
+    const rows = parseTable(text);
+    if (rows.length >= 2 && /日期|date/i.test(rows[0][0]) && rows[0].length >= 2) {
+      rows.slice(1).forEach(r => r.slice(1).forEach((cell, j) => { if (cell.trim()) add(r[0], rows[0][j + 1], cell); }));
+    } else {
+      text.replace(/\r\n?/g, '\n').split('\n').forEach(line => {
+        const m = line.trim().match(/^(\S+)\s+(\S+)\s+(.+)$/);
+        if (m) add(m[1], m[2], m[3]);
+        else if (line.trim()) unknown.push(line.trim());
+      });
+    }
+    return { entries, unknown: [...new Set(unknown)] };
   }
 
   // 解析團員從填寫頁傳回的訊息；可以一次貼很多則（含 LINE 的時間與暱稱）
@@ -92,7 +162,7 @@
     return [...people.values()];
   }
 
-  const api = { parseReplies, parseTable, guessColumns, parseGender, parseBackup, parseDates, readResponses };
+  const api = { parseExtras, parseWant, findDates, parseReplies, parseTable, guessColumns, parseGender, parseBackup, parseDates, readResponses };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Importer = api;
 })(this);

@@ -21,7 +21,7 @@ function defaultState() {
   const start = iso(new Date(now.getFullYear(), q * 3, 1));
   const end = iso(new Date(now.getFullYear(), q * 3 + 3, 0));
   // schedule 是本季；history 是以前各季
-  return { start, end, dates: saturdays(start, end), members: [], schedule: {}, history: {}, locked: {}, pinned: {}, events: {}, generated: false, day: 6, backupOnce: true, seed: 1 };
+  return { start, end, dates: saturdays(start, end), members: [], schedule: {}, history: {}, locked: {}, pinned: {}, events: {}, extra: {}, sheetUrl: '', generated: false, day: 6, backupOnce: true, seed: 1 };
 }
 
 let state = defaultState();
@@ -55,7 +55,22 @@ const member = id => state.members.find(m => m.id === id);
 const newId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const isPinned = (d, id) => (state.pinned[d] || []).includes(id);
 const before = () => state.dates.length ? state.history[shift(state.dates[0], -7)] || [] : [];
-const subsFor = d => Scheduler.substitutes(state.schedule, state.dates, state.members, d, before());
+// 其他服事（講員、樂器…）裡，名字對得上名單的人：{ 日期: [id] }
+const extraIds = () => {
+  const o = {};
+  Object.entries(state.extra || {}).forEach(([d, list]) => {
+    const ids = list.map(x => (state.members.find(m => m.name === x.name) || {}).id).filter(Boolean);
+    if (ids.length) o[d] = ids;
+  });
+  return o;
+};
+const subsFor = d => Scheduler.substitutes(state.schedule, state.dates, state.members, d, before(), extraIds());
+const lvl = m => m.level || 3;
+const LEVELS = { 1: '新手，需要有人帶', 2: '有基礎但還不熟', 3: '聲音可以，帶領較少', 4: '最強，可帶領' };
+const wantText = w => !w ? '不限' : w.min === w.max ? `${w.min} 次` : w.min == null ? `最多 ${w.max} 次` : w.max == null ? `至少 ${w.min} 次` : `${w.min}～${w.max} 次`;
+const today = () => iso(new Date());
+function logChange(m, text) { (m.log ||= []).push({ d: today(), t: text }); if (m.log.length > 30) m.log.shift(); }
+const seasonSummary = m => m.pass ? '這季先 pass' : `${m.backup ? '只補位' : '一般服事'}・${m.dates.filter(d => state.dates.includes(d)).length} 天可服事・想服事 ${wantText(m.want)}`;
 
 // 一個人的所有服事日期（歷史＋本季），由舊到新
 function servedDates(id) {
@@ -87,9 +102,9 @@ function render() {
 }
 
 const head = (title, sub) => `<header><div><small>青崇敬拜團</small><h1>${title}</h1><p>${sub}</p></div><span class="pals">${Art.pals()}</span></header>`;
-const FOOTER = '<footer><span>新竹靈糧堂</span><span>青崇敬拜團專用</span></footer>';
+const FOOTER = aboutHtml() + '<footer><span>新竹靈糧堂</span><span>青崇敬拜團專用</span></footer>';
 const season = () => state.dates.length ? `${state.start.slice(0, 4)} 年 ${md(state.dates[0])} – ${md(state.dates[state.dates.length - 1])}・${state.dates.length} 週` : '尚未設定日期';
-const avatar = m => `<span class="avatar ${m.gender}">${esc([...m.name].slice(-1)[0] || '?')}</span>`;
+const avatar = m => `<span class="avatar ${m.gender || ''}">${esc([...m.name].slice(-1)[0] || '?')}</span>`;
 
 function viewTable() {
   let h = head('vocal 服事表', season());
@@ -106,26 +121,33 @@ function viewTable() {
 
   const count = Scheduler.countServices(state.schedule, state.dates);
   const max = Math.max(1, ...Object.values(count));
-  const zero = state.members.filter(m => !count[m.id]);
+  const zero = state.members.filter(m => !count[m.id] && !m.pass);
+  const passed = state.members.filter(m => m.pass);
+  const over = state.members.filter(m => m.want && m.want.max != null && (count[m.id] || 0) > m.want.max);
   if (state.generated) h += `<div class="card"><details><summary style="padding:0">本季次數統計 ▾</summary>${[...state.members]
     .sort((a, b) => (count[b.id] || 0) - (count[a.id] || 0))
     .map(m => `<div class="bar"><span class="n">${esc(m.name)}</span><span class="track"><span class="fill" style="width:${(count[m.id] || 0) / max * 100}%"></span></span><b>${count[m.id] || 0}</b></div>`).join('')}</details>
-    ${zero.length ? `<div class="warn">還沒排到：${zero.map(m => esc(m.name) + (m.dates.some(d => state.dates.includes(d)) ? (m.backup ? '（補位）' : '') : '（沒有可服事日期）')).join('、')}</div>` : ''}</div>`;
+    ${zero.length ? `<div class="warn">還沒排到：${zero.map(m => esc(m.name) + (m.dates.some(d => state.dates.includes(d)) ? (m.backup ? '（補位）' : '') : '（沒有可服事日期）')).join('、')}</div>` : ''}
+    ${over.length ? `<div class="warn">超過想服事次數：${over.map(m => `${esc(m.name)}（${count[m.id]}／最多 ${m.want.max}）`).join('、')}</div>` : ''}
+    ${passed.length ? `<p class="sub" style="margin:8px 0 0">這季先 pass（不排）：${passed.map(m => esc(m.name)).join('、')}</p>` : ''}</div>`;
 
   const today = iso(new Date());
   const next = state.dates.find(d => d >= today);
   state.dates.forEach(d => {
     const team = (state.schedule[d] || []).map(member).filter(Boolean);
-    const warns = Scheduler.weekWarnings(state.schedule, state.dates, state.members, d, before());
+    const warns = Scheduler.weekWarnings(state.schedule, state.dates, state.members, d, before(), extraIds());
+    const exs = (state.extra || {})[d] || [];
+    const avg = team.length ? (team.reduce((a, m) => a + lvl(m), 0) / team.length).toFixed(1) : '';
     const subs = subsFor(d);
     const pill = (s, i) => `<button class="pill" data-act="useSub" data-date="${d}" data-id="${s.member.id}"><i class="${s.member.gender}">${i + 1}</i>${esc(s.member.name)}${s.member.backup ? ' <span class="sub">補</span>' : ''}${s.distance === 1 ? ' <span class="sub">連週</span>' : ''}</button>`;
     h += `<div class="card week ${d === next ? 'next' : ''}">
       <div class="week-head"><span class="cal"><i>${fromIso(d).getMonth() + 1} 月</i><b>${fromIso(d).getDate()}</b></span>
-      <div class="grow"><span class="sub">週六青崇${d === next ? '・下一場' : ''}</span>${state.events[d] ? `<br><span class="event">${esc(state.events[d])}</span>` : ''}</div>
+      <div class="grow"><span class="sub">週六青崇${d === next ? '・下一場' : ''}</span>${state.events[d] ? `<br><span class="event">${esc(state.events[d])}</span>` : ''}${avg ? `<span class="sub">${state.events[d] ? '　' : '・'}平均 ${avg} 分</span>` : ''}</div>
       <button class="mini ${state.locked[d] ? 'on' : ''}" data-act="lock" data-date="${d}">${state.locked[d] ? '已鎖定' : '鎖定'}</button></div>
       ${team.map(m => `<button class="member" data-act="edit" data-date="${d}" data-id="${m.id}">${avatar(m)}
-        <span class="grow"><span class="name">${esc(m.name)}</span><br><span class="sub">${G[m.gender]}${m.group ? '・' + esc(m.group) : ''}${m.backup ? '・補位' : ''}${isPinned(d, m.id) ? ' <span class="pin">指定</span>' : ''}</span></span><span class="go">換人</span></button>`).join('')}
+        <span class="grow"><span class="name">${esc(m.name)}</span><br><span class="sub">${G[m.gender] || '性別未設定'}${m.group ? '・' + esc(m.group) : ''}・${lvl(m)} 分${m.backup ? '・補位' : ''}${isPinned(d, m.id) ? ' <span class="pin">指定</span>' : ''}</span></span><span class="go">換人</span></button>`).join('')}
       <button class="add" data-act="edit" data-date="${d}">＋ 加人</button>
+      <div class="chips">${exs.map(x => `<span class="chip ${state.members.some(m => m.name === x.name) ? 'mine' : ''}">${esc(x.role)}：${esc(x.name)}</span>`).join('')}<button class="mini" data-act="extras" data-date="${d}">${exs.length ? '其他服事' : '＋ 其他服事'}</button></div>
       ${warns.length && (state.generated || team.length) ? `<div class="warn">${warns.filter(w => state.generated || !/只有 1 人|沒有人|全部是/.test(w)).map(esc).join('；') || '排班時會自動補滿'}</div>` : ''}
       <div class="subs" ${state.generated ? '' : 'hidden'}><div class="sub" style="margin-bottom:8px">備用（依適合順序）</div>
       <div class="row wrap">${subs.slice(0, 3).map(pill).join('') || '<span class="sub">沒有其他人填這天可以</span>'}</div>
@@ -144,8 +166,8 @@ function peopleList() {
     `<h3>${esc(g)}（${list.length}）</h3><div class="card" style="padding:6px 16px">${list.map(m => {
       const t = tally(m);
       return `<button class="member" data-act="person" data-id="${m.id}">${avatar(m)}
-        <span class="grow"><span class="name">${esc(m.name)}</span> ${m.backup ? '<span class="tag">補位</span>' : ''} ${m.note ? '<span class="tag">有注意事項</span>' : ''}
-        <br><span class="sub">本季 ${t.season}・${state.start.slice(0, 4)} 年 ${t.year}・總計 ${t.total}</span></span><span class="go">›</span></button>`;
+        <span class="grow"><span class="name">${esc(m.name)}</span> ${m.pass ? '<span class="tag pass">先 pass</span>' : ''}${m.backup ? '<span class="tag">補位</span>' : ''} ${m.level ? `<span class="lv">${m.level} 分</span>` : '<span class="lv">未評分</span>'} ${!m.gender ? '<span class="tag pass">缺性別</span>' : ''} ${m.note ? '<span class="tag">有注意事項</span>' : ''}${m.want && m.want.max != null && t.season > m.want.max ? ' <span class="tag over">超過想服事次數</span>' : ''}
+        <br><span class="sub">本季 ${t.season}${m.want ? '／想 ' + wantText(m.want) : ''}・${state.start.slice(0, 4)} 年 ${t.year}・總計 ${t.total}</span></span><span class="go">›</span></button>`;
     }).join('')}</div>`).join('') || '<div class="card sub">沒有符合的人</div>';
 }
 
@@ -166,42 +188,57 @@ function viewData() {
     <div class="days">${state.dates.map(d => `<button data-act="removeDate" data-date="${d}">${md(d)}</button>`).join('')}</div>
     <button class="btn" data-act="copyDates">複製日期（貼到 Google 表單）</button></div>
 
-  <div class="card"><h2>給大家填的表單</h2>
-    <p class="sub">季末傳給團員，勾選下一季哪些週六可以服事。</p>
+  <div class="card"><h2>給大家填的表單（Google 表單）</h2>
+    <p class="sub">季末傳給團員，勾選下一季哪些週六可以服事。按下面的按鈕，會複製一段小程式，貼到 Google 後執行一次，就會在你的 Google 帳號裡產生表單和回覆試算表。</p>
     <label>下一季開始</label><input type="date" id="fstart" value="${nextSeason().start}">
     <label>下一季結束</label><input type="date" id="fend" value="${nextSeason().end}">
-    <button class="btn green stack" data-act="formShare">傳表單連結到 LINE</button>
-    <button class="btn" data-act="formCopy">複製表單連結</button>
-    <button class="btn" data-act="formPreview">預覽表單</button></div>
+    <label>不排青崇的週六（選填，例如過年、營會）</label><input id="fskip" placeholder="例如：2/6, 3/27" autocomplete="off">
+    <button class="btn primary stack" data-act="gformScript">複製「建立 Google 表單」程式</button>
+    <a class="btn" href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">開啟 Google Apps Script</a>
+    <details><summary>怎麼用（只要做一次） ▾</summary><p class="sub">
+      ① 按上面「複製」，再按「開啟 Google Apps Script」（用青崇帳號登入）<br>
+      ② 左邊檔案 Code.gs 的內容全部刪掉，貼上剛剛複製的程式，按存檔<br>
+      ③ 上方選 createForm，按「執行」。第一次會要求授權：選你的帳號 → 進階 → 前往（不安全）→ 允許<br>
+      ④ 下方「執行記錄」會出現「填寫連結」和「回覆試算表」，把填寫連結傳給大家<br>
+      ⑤ 大家填完，回到這裡「用試算表網址匯入」，貼上回覆試算表的網址（要設成「知道連結的人可檢視」）</p></details>
+    <details><summary>不用 Google 的簡易表單（傳 LINE） ▾</summary>
+      <button class="btn green stack" data-act="formShare">傳表單連結到 LINE</button>
+      <button class="btn" data-act="formCopy">複製表單連結</button>
+      <button class="btn" data-act="formPreview">預覽表單</button>
+      <p class="sub">大家填完會產生一段訊息傳給你，貼到下面「收回覆」。</p>
+      <textarea id="replies" placeholder="【青崇服事回覆】……"></textarea>
+      <button class="btn primary stack" data-act="importReplies">匯入回覆</button></details></div>
 
-  <div class="card"><h2>收回覆</h2>
-    <p class="sub">在 LINE 把大家傳回來的訊息複製（可以一次多選），整段貼在這裡。</p>
-    <textarea id="replies" placeholder="【青崇服事回覆】……"></textarea>
-    <button class="btn primary stack" data-act="importReplies">匯入回覆</button></div>
-
-  <div class="card"><h2>用 Google 表單或 CSV 匯入</h2>
-    <details><summary style="padding-top:0">Google 表單怎麼出題 ▾</summary><p class="sub">
-      ① 姓名（簡答）<br>② 性別（單選：男／女）<br>③ 可以服事的日期（核取方塊，選項用「複製日期」貼上）<br>
-      ④ 服事方式（單選：一般服事／只補位）<br>⑤ 小組、注意事項（簡答，選填）<br>
-      填完後開啟回覆試算表，連標題列全選複製，貼到下面。</p></details>
-    <label class="btn primary file">選擇 CSV 檔<input type="file" id="csv" accept=".csv,.tsv,.txt"></label>
+  <div class="card"><h2>匯入表單回覆</h2>
+    <p class="sub">認得「姓名、小組、可以服事的日期、想服事的次數」，有「先 pass」「可以隨意安排」的選項也會自動處理。匯入後可到「人員」逐一調整。</p>
+    <label style="margin-top:0">用試算表網址匯入</label>
+    <input id="sheeturl" type="url" inputmode="url" placeholder="https://docs.google.com/spreadsheets/d/…" value="${esc(state.sheetUrl || '')}" autocomplete="off">
+    <button class="btn primary stack" data-act="loadSheet">讀取試算表</button>
+    <p class="sub">試算表右上角「共用」→ 一般存取權改成「知道連結的任何人」（檢視者）。資料只會在這支手機上讀取。</p>
+    <details><summary>或用檔案／貼上 ▾</summary>
+    <label class="btn file">選擇 CSV 檔<input type="file" id="csv" accept=".csv,.tsv,.txt"></label>
     <div class="filename">${importFile ? `已選擇：<b>${esc(importFile)}</b>` : '<span class="sub">尚未選擇檔案</span>'}</div>
     <details><summary>或直接貼上試算表內容 ▾</summary>
     <textarea id="paste" placeholder="把試算表內容（含標題列）貼在這裡"></textarea>
-    <button class="btn stack" data-act="readPaste">讀取貼上的內容</button></details>`;
+    <button class="btn stack" data-act="readPaste">讀取貼上的內容</button></details></details>`;
   if (importRows) {
     const cols = Importer.guessColumns(importRows[0]);
     const select = (k, label, optional) => `<label>${label}</label><select id="col-${k}">
       <option value="-1">${optional ? '（沒有這欄）' : '請選擇'}</option>
       ${importRows[0].map((t, i) => `<option value="${i}" ${cols[k] === i ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
-    const ready = cols.name >= 0 && cols.gender >= 0 && cols.dates >= 0;
+    const ready = cols.name >= 0 && cols.dates >= 0;
     const names = ready ? importRows.slice(1).map(r => (r[cols.name] || '').trim()).filter(Boolean) : [];
-    h += `<div class="${ready ? 'ok' : 'warn'}">${ready ? `讀到 ${names.length} 筆回覆：${esc(names.join('、'))}<br><b>按下面的「匯入」才會加進名單。</b>` : '認不出欄位，請手動選擇姓名、性別、日期欄'}</div>
+    h += `<div class="${ready ? 'ok' : 'warn'}">${ready ? `讀到 ${names.length} 筆回覆：${esc(names.join('、'))}<br><b>按下面的「匯入」才會加進名單。</b>` : '認不出欄位，請手動選擇姓名、日期欄'}</div>
       <details ${ready ? '' : 'open'}><summary>欄位對應 ▾</summary>
-      ${select('name', '姓名欄')}${select('gender', '性別欄')}${select('dates', '可服事日期欄')}${select('mode', '補位欄', true)}${select('group', '小組欄', true)}${select('note', '注意事項欄', true)}</details>
+      ${select('name', '姓名欄')}${select('gender', '性別欄', true)}${select('dates', '可服事日期欄')}${select('want', '想服事次數欄', true)}${select('stamp', '時間戳記欄（推算年份用）', true)}${select('mode', '補位欄', true)}${select('group', '小組欄', true)}${select('note', '注意事項欄', true)}</details>
       <button class="btn primary stack" id="confirm-import" data-act="doImport">匯入</button>`;
   }
   return h + `</div>
+  <div class="card"><h2>其他服事（講員、樂器…）</h2>
+    <p class="sub">同一天有其他服事的人，vocal 當天不會排他，前後一週也盡量避開。名字要和人員名單一樣才對得上。</p>
+    <textarea id="extratext" placeholder="可以從試算表整塊貼上（第一列：日期、講員、鼓、吉他…），或一行一筆：&#10;4/3 講員 王牧師&#10;4/3 鼓 小明、小華"></textarea>
+    <button class="btn primary stack" data-act="importExtras">加入其他服事</button>
+    ${Object.keys(state.extra || {}).length ? `<button class="btn danger" data-act="clearExtras">清除全部其他服事（${Object.values(state.extra).reduce((a, l) => a + l.length, 0)} 筆）</button>` : ''}</div>
   <div class="card"><h2>補位的人怎麼排</h2>
     <div class="seg"><button data-act="backupOnce" data-v="1" class="${state.backupOnce ? 'on' : ''}">跟大家平均</button>
     <button data-act="backupOnce" data-v="" class="${state.backupOnce ? '' : 'on'}">缺人才用補位</button></div></div>
@@ -221,7 +258,7 @@ function applySeason(start, end) {
     if (d < start) state.history[d] = team;
     else if (dates.includes(d)) state.schedule[d] = team;
   });
-  [state.locked, state.pinned, state.events].forEach(o => Object.keys(o).forEach(d => { if (!dates.includes(d)) delete o[d]; }));
+  [state.locked, state.pinned, state.events, state.extra].forEach(o => Object.keys(o).forEach(d => { if (!dates.includes(d)) delete o[d]; }));
   state.generated = state.generated && Object.values(state.schedule).some(t => t.length);
   Object.assign(state, { start, end, dates });
 }
@@ -239,6 +276,33 @@ function formUrl() {
   const base = location.hostname.endsWith('github.io') ? new URL('form.html', location.href).href.split('#')[0]
     : 'https://rainy-xhy.github.io/worship-roster/form.html';
   return { dates, hash: '#d=' + dates.map(d => d.replace(/-/g, '')).join('.'), get url() { return base + this.hash; } };
+}
+// 產生「建立 Google 表單」的 Apps Script。題目名稱和匯入時認的欄位一致
+function formScript(dates) {
+  const title = `青崇敬拜團 vocal 服事意願（${dates[0].slice(0, 4)} ${md(dates[0])}–${md(dates[dates.length - 1])}）`;
+  const J = JSON.stringify;
+  return `// 青崇敬拜團：建立 vocal 服事意願表單。貼到 script.google.com，選 createForm 後按執行
+function createForm() {
+  var title = ${J(title)};
+  var form = FormApp.create(title);
+  form.setDescription('請勾選這一季可以服事的週六，天數越多越好排，不代表每天都會排到你。');
+  form.setConfirmationMessage('收到了，謝謝！');
+  form.addTextItem().setTitle('姓名').setRequired(true);
+  form.addMultipleChoiceItem().setTitle('性別').setChoiceValues(['男', '女']).setRequired(true);
+  form.addTextItem().setTitle('小組').setHelpText('沒有小組就填「無」').setRequired(true);
+  form.addCheckboxItem().setTitle('這一季可以服事的日期')
+    .setChoiceValues(${J(dates.map(md).concat(['我這一季可能要先pass QQ', '我是社青，可以隨意安排，再安排休假']))}).setRequired(true);
+  form.addCheckboxItem().setTitle('這一季想服事的次數')
+    .setHelpText('勾兩個數字代表都可以，例如勾「2次」和「3次」就是 2～3 次。')
+    .setChoiceValues(['都可以', '1次', '2次', '3次', '4次']).setRequired(true);
+  form.addParagraphTextItem().setTitle('注意事項').setHelpText('選填。例如固定不能的時段、想搭配的人').setRequired(false);
+  var sheet = SpreadsheetApp.create(title + '（回覆）');
+  form.setDestination(FormApp.DestinationType.SPREADSHEET, sheet.getId());
+  Logger.log('填寫連結（傳給大家）：' + form.getPublishedUrl());
+  Logger.log('編輯表單：' + form.getEditUrl());
+  Logger.log('回覆試算表（要設成「知道連結的人可檢視」，再貼回服事表 App）：' + sheet.getUrl());
+}
+`;
 }
 const invite = url => `平安！請填下一季青崇 vocal 可以服事的時間，填完記得按「用 LINE 傳送」回傳給我 🙏\n${url}`;
 
@@ -268,6 +332,17 @@ function editSlot(date, oldId) {
     ${others.length ? `<details><summary>表單填這天不行的人 ▾</summary>${others.map(m => option(m, '這天不行')).join('')}</details>` : ''}
     ${oldId ? `<button class="btn stack" data-act="togglePin" data-date="${date}" data-id="${oldId}">${isPinned(date, oldId) ? '取消指定' : '指定（重排時保留）'}</button>` : ''}
     ${oldId ? `<button class="btn danger stack" data-act="remove" data-date="${date}" data-id="${oldId}">移除（不換人）</button>` : ''}`);
+}
+
+function openExtras(date) {
+  const list = (state.extra || {})[date] || [];
+  openSheet(`${md(date)}　其他服事`, `
+    ${list.map((x, i) => `<div class="member"><span class="grow"><span class="name">${esc(x.role)}：${esc(x.name)}</span>${state.members.some(m => m.name === x.name) ? '<br><span class="sub">在 vocal 名單內，這週不排他、前後週盡量避開</span>' : ''}</span><button class="mini" data-act="extraDel" data-date="${date}" data-i="${i}">刪除</button></div>`).join('') || '<p class="sub">這週還沒有其他服事</p>'}
+    <label>服事項目</label><input id="xrole" list="roles" placeholder="講員、鼓、吉他、司琴…" autocomplete="off">
+    <datalist id="roles">${[...new Set(Object.values(state.extra || {}).flat().map(x => x.role).concat(['講員', '司琴', '鼓', '吉他', '貝斯', '主領', '司儀', '音控']))].map(r => `<option value="${esc(r)}">`).join('')}</datalist>
+    <label>姓名</label><input id="xname" list="xnames" autocomplete="off">
+    <datalist id="xnames">${state.members.map(m => `<option value="${esc(m.name)}">`).join('')}</datalist>
+    <button class="btn primary stack" data-act="extraAdd" data-date="${date}">加入</button>`);
 }
 
 function openPreset(date, scroll = 0) {
@@ -302,19 +377,34 @@ function editPerson() {
       <div class="stat"><b>${t.total}</b><span class="sub">歷史總計</span></div></div>` : ''}
     <label>姓名</label><input id="pname" value="${esc(draft.name)}" autocomplete="off">
     <label>性別</label>${seg('gender', [['M', '男'], ['F', '女']])}
+    <label>本季狀態</label>${seg('pass', [['false', '可以排'], ['true', '先 pass（不排）']])}
     <label>服事方式</label>${seg('backup', [['false', '一般服事'], ['true', '只補位']])}
+    <p class="sub">本來 pass、後來說可以補位：改成「可以排」＋「只補位」，再選日期。</p>
+    <label>評分</label>${seg('level', [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']])}
+    <p class="sub" id="lvhint">${LEVELS[draft.level || 3]}${draft.level ? '' : '（尚未評分，排班時當 3 分）'}</p>
+    <label>想服事的次數（這季）</label>
+    <div class="two"><select id="wmin">${['不限最少', 0, 1, 2, 3, 4].map(v => `<option value="${typeof v === 'number' ? v : ''}" ${(draft.want && draft.want.min === v) || (typeof v === 'string' && !(draft.want && draft.want.min != null)) ? 'selected' : ''}>${typeof v === 'number' ? '最少 ' + v + ' 次' : v}</option>`).join('')}</select>
+    <select id="wmax">${['不限最多', 1, 2, 3, 4, 5, 6].map(v => `<option value="${typeof v === 'number' ? v : ''}" ${(draft.want && draft.want.max === v) || (typeof v === 'string' && !(draft.want && draft.want.max != null)) ? 'selected' : ''}>${typeof v === 'number' ? '最多 ' + v + ' 次' : v}</option>`).join('')}</select></div>
+    <p class="sub">最多會當作上限，不會多排。例如表單填「2次、3次」就是最少 2、最多 3。</p>
     <label>所在小組</label><input id="pgroup" value="${esc(draft.group || '')}" list="groups" autocomplete="off">
     <datalist id="groups">${groups.map(g => `<option value="${esc(g)}">`).join('')}</datalist>
     <label>注意事項</label><textarea id="pnote" placeholder="例如：音域、需要提早拿歌單、固定不能的時段">${esc(draft.note || '')}</textarea>
     <label>可以服事的日期（點一下切換）</label>
     <div class="days">${state.dates.map(d => `<button class="${draft.dates.includes(d) ? 'on' : ''}" data-act="toggleDay" data-date="${d}">${md(d)}</button>`).join('')}</div>
     <div class="row"><button class="mini grow" data-act="allDays" data-v="1">全選</button><button class="mini grow" data-act="allDays" data-v="">全不選</button></div>
+    <details><summary>希望一起服事的人（${Object.keys(draft.with || {}).length} 位） ▾</summary>
+      <p class="sub">點一下切換：不指定 → 盡量同週 → 一定要同週。「一定要同週」是${esc(draft.name || '這個人')}一定要有對方在才排，對方自己一個人也可以。</p>
+      <div class="withs">${state.members.filter(x => x.id !== draft.id).map(x => withRow(x)).join('')}</div></details>
     <label>使用本系統以前的累計次數（計入歷史總計）</label><input id="pbase" type="number" inputmode="numeric" min="0" value="${draft.base || 0}">
+    ${(draft.log || []).length ? `<details class="log"><summary>異動紀錄（${draft.log.length}） ▾</summary>${draft.log.slice().reverse().map(x => `<p>${x.d.replace(/-/g, '/')}　${esc(x.t)}</p>`).join('')}</details>` : ''}
     ${t.all.length ? `<details><summary>服事紀錄（含已排定） ▾</summary>${Object.entries(byYear).reverse().map(([y, list]) => `<p class="sub"><b>${y} 年 ${list.length} 次</b><br>${list.join('、')}</p>`).join('')}</details>` : ''}
     <button class="btn primary stack" data-act="savePerson">儲存</button>
     ${exists ? '<button class="btn danger" data-act="deletePerson">刪除這個人</button>' : ''}`,
     '<button class="mini on" data-act="savePerson">儲存</button>');
 }
+
+const WITH = { '': ['不指定', ''], prefer: ['盡量同週', 'prefer'], need: ['一定要同週', 'need'] };
+const withRow = x => { const k = (draft.with || {})[x.id] || ''; return `<button class="${k}" data-act="cycleWith" data-id="${x.id}"><span>${esc(x.name)}<span class="sub">${x.group ? '・' + esc(x.group) : ''}</span></span><b>${WITH[k][0]}</b></button>`; };
 
 // 排班動畫：薩摩耶和白鶴繞著大家跑（不可跳過）
 function playShuffle(done) {
@@ -353,6 +443,55 @@ async function copy(text) {
 const actions = {
   tab: e => { tab = e.v; animate = true; render(); window.scrollTo(0, 0); },
   close: closeSheet,
+  gformScript() {
+    const dates = saturdays($('#fstart').value || nextSeason().start, $('#fend').value || nextSeason().end);
+    const skip = Importer.parseDates($('#fskip').value, dates).dates;
+    const use = dates.filter(d => !skip.includes(d));
+    if (!use.length) return alert('日期範圍不正確');
+    copy(formScript(use));
+  },
+  async loadSheet() {
+    const url = $('#sheeturl').value.trim();
+    const m = url.match(/\/d\/([\w-]+)/);
+    if (!m) return alert('網址不對，請貼上 Google 試算表的網址（docs.google.com/spreadsheets/d/…）');
+    const gid = (url.match(/[#&?]gid=(\d+)/) || [])[1];
+    state.sheetUrl = url; save();
+    try {
+      const r = await fetch(`https://docs.google.com/spreadsheets/d/${m[1]}/gviz/tq?tqx=out:csv${gid ? '&gid=' + gid : ''}`);
+      if (!r.ok) throw new Error(r.status);
+      const text = await r.text();
+      if (/^\s*<(!doctype|html)/i.test(text)) throw new Error('login');
+      loadTable(text, '試算表');
+    } catch (e) { alert('讀不到這份試算表。請確認共用設定是「知道連結的任何人」可檢視，或改用下載 CSV／貼上內容。'); }
+  },
+  importExtras() {
+    const { entries, unknown } = Importer.parseExtras($('#extratext').value, state.dates);
+    if (!entries.length) return alert('沒有讀到可用的資料。請確認日期在本季內，格式像「4/3 講員 王牧師」。');
+    state.extra ||= {};
+    entries.forEach(x => {
+      const list = (state.extra[x.date] ||= []);
+      if (!list.some(y => y.role === x.role && y.name === x.name)) list.push({ role: x.role, name: x.name });
+    });
+    save(); render();
+    const hit = entries.filter(x => state.members.some(m => m.name === x.name));
+    openSheet(`加入 ${entries.length} 筆其他服事`, `<p class="sub">其中 ${hit.length} 筆和 vocal 名單的人同名，排班會避開：${esc([...new Set(hit.map(x => x.name))].join('、') || '無')}</p>
+      ${unknown.length ? `<div class="warn">這些沒讀懂或不在本季：${esc(unknown.join('、'))}</div>` : ''}
+      <p class="sub">${state.generated ? '已經排好的班不會自動改，要到「服事表」重新排班（鎖定的週不變）；紅色警告會先提醒衝突。' : ''}</p>
+      <button class="btn primary stack" data-act="goTable">去服事表</button>`);
+  },
+  clearExtras() { if (confirm('清除全部其他服事？')) { state.extra = {}; save(); render(); } },
+  extras({ date }) { openExtras(date); },
+  extraAdd({ date }) {
+    const role = $('#xrole').value.trim(), name = $('#xname').value.trim();
+    if (!role || !name) return alert('請填服事項目和姓名');
+    ((state.extra ||= {})[date] ||= []).push({ role, name });
+    save(); render(); openExtras(date);
+  },
+  extraDel({ date, i }) {
+    state.extra[date].splice(Number(i), 1);
+    if (!state.extra[date].length) delete state.extra[date];
+    save(); render(); openExtras(date);
+  },
   formShare() {
     const f = formUrl();
     if (f) location.href = 'https://line.me/R/share?text=' + encodeURIComponent(invite(f.url));
@@ -400,7 +539,7 @@ const actions = {
     }
     const locked = {};
     state.dates.forEach(d => { if (state.locked[d]) locked[d] = state.schedule[d] || []; });
-    state.schedule = Scheduler.generate({ dates: state.dates, members: state.members, locked, pinned: state.pinned, before: before(), backupAtLeastOnce: state.backupOnce, seed: state.seed });
+    state.schedule = Scheduler.generate({ dates: state.dates, members: state.members, locked, pinned: state.pinned, before: before(), extra: extraIds(), backupAtLeastOnce: state.backupOnce, seed: state.seed });
     state.generated = true;
     save();
     playShuffle(() => { animate = true; render(); toast('排好了！'); });
@@ -464,12 +603,21 @@ const actions = {
       <button class="btn primary stack" data-act="assign" data-date="${date}" data-old="" data-id="${id}">直接加入（不替換）</button>`);
   },
   person({ id }) {
-    draft = id ? JSON.parse(JSON.stringify(member(id))) : { id: newId(), name: '', gender: 'M', backup: false, dates: [] };
+    draft = id ? JSON.parse(JSON.stringify(member(id))) : { id: newId(), name: '', gender: 'M', backup: false, pass: false, dates: [] };
+    draft.with ||= {};
     editPerson();
   },
   choose({ field, v }, btn) {
-    draft[field] = field === 'backup' ? v === 'true' : v;
+    draft[field] = field === 'backup' || field === 'pass' ? v === 'true' : field === 'level' ? Number(v) : v;
+    if (field === 'level') $('#lvhint').textContent = LEVELS[draft.level];
     [...btn.parentNode.children].forEach(b => b.classList.toggle('on', b === btn));
+  },
+  cycleWith({ id }, btn) {
+    const order = ['', 'prefer', 'need'];
+    const next = order[(order.indexOf(draft.with[id] || '') + 1) % 3];
+    if (next) draft.with[id] = next; else delete draft.with[id];
+    btn.className = next;
+    btn.querySelector('b').textContent = WITH[next][0];
   },
   toggleDay({ date }, btn) {
     const i = draft.dates.indexOf(date);
@@ -485,9 +633,20 @@ const actions = {
     draft.group = $('#pgroup').value.trim();
     draft.note = $('#pnote').value.trim();
     draft.base = Math.max(0, Math.floor(Number($('#pbase').value) || 0));
+    const wmin = $('#wmin').value, wmax = $('#wmax').value;
+    draft.want = wmin === '' && wmax === '' ? null : { min: wmin === '' ? null : Number(wmin), max: wmax === '' ? null : Number(wmax) };
+    if (draft.want && draft.want.min != null && draft.want.max != null && draft.want.min > draft.want.max) return alert('想服事次數：最少不能比最多還多');
+    draft.flex = draft.flex && draft.dates.length >= state.dates.length;
     if (!draft.name) return alert('請填姓名');
     if (state.members.some(m => m.id !== draft.id && m.name === draft.name)) return alert('已經有同名的人了');
     const i = state.members.findIndex(m => m.id === draft.id);
+    const old = i >= 0 ? state.members[i] : null;
+    if (old) {
+      const was = seasonSummary(old), now = seasonSummary(draft);
+      if (was !== now) logChange(draft, `手動調整：${was} → ${now}`);
+      else if (old.dates.join() !== draft.dates.join()) logChange(draft, '手動調整可服事日期');
+      if ((old.level || 0) !== (draft.level || 0)) logChange(draft, `評分改為 ${draft.level} 分`);
+    }
     if (i >= 0) state.members[i] = draft; else state.members.push(draft);
     save(); closeSheet(); render(); toast('已儲存');
   },
@@ -495,6 +654,7 @@ const actions = {
     if (!confirm(`刪除 ${draft.name}？服事表和歷史紀錄裡的名字也會拿掉。只是暫停服事的話，建議改成「全不選」日期。`)) return;
     state.members = state.members.filter(m => m.id !== draft.id);
     [state.schedule, state.history, state.pinned].forEach(o => Object.keys(o).forEach(d => { o[d] = o[d].filter(x => x !== draft.id); }));
+    state.members.forEach(m => { if (m.with) delete m.with[draft.id]; });
     save(); closeSheet(); render();
   },
   setSeason() {
@@ -518,19 +678,48 @@ const actions = {
   readPaste() { loadTable($('#paste').value, '貼上的內容'); },
   doImport() {
     const cols = {};
-    for (const k of ['name', 'gender', 'dates', 'mode', 'group', 'note']) cols[k] = Number($('#col-' + k).value);
-    if (cols.name < 0 || cols.gender < 0 || cols.dates < 0) return alert('姓名、性別、日期欄都要選');
-    const { people, problems } = Importer.readResponses(importRows, cols, state.dates);
+    for (const k of ['name', 'gender', 'dates', 'mode', 'group', 'note', 'want', 'stamp']) cols[k] = Number($('#col-' + k).value);
+    if (cols.name < 0 || cols.dates < 0) return alert('姓名、日期欄都要選');
+    // 表單日期沒有年份，用時間戳記推算；找出整份表單出現過的週六
+    const found = Importer.findDates(importRows, cols, Number(state.start.slice(0, 4))).filter(d => fromIso(d).getDay() === 6);
+    if (found.length && found.some(d => !state.dates.includes(d))) {
+      if (!confirm(`表單的日期是 ${found[0].replace(/-/g, '/')} 到 ${found[found.length - 1].replace(/-/g, '/')}（共 ${found.length} 天），和目前的季別不一樣。要把本季改成這段嗎？（目前的服事表會存進歷史紀錄）`)) return;
+      clearDemo();
+      applySeason(found[0], found[found.length - 1]);
+    }
+    const skipped = found.length ? state.dates.filter(d => !found.includes(d)) : [];
+    if (skipped.length && confirm(`${skipped.map(md).join('、')} 表單裡沒有這幾天（可能沒有青崇）。要從本季拿掉嗎？\n\n按「確定」拿掉，按「取消」保留（保留的話，標「可以隨意安排」的人會被排到那幾天）。`)) {
+      state.dates = state.dates.filter(d => found.includes(d));
+      ['schedule', 'locked', 'pinned', 'events', 'extra'].forEach(k => skipped.forEach(d => { delete state[k][d]; }));
+    }
+    const { people, problems, noGender } = Importer.readResponses(importRows, cols, state.dates);
     const existing = people.filter(p => state.members.some(m => m.name === p.name));
-    if (existing.length && !confirm(`${existing.map(p => p.name).join('、')} 已經在名單裡，會用表單內容覆蓋（包含你手動改過的日期）。繼續？`)) return;
+    if (existing.length && !confirm(`${existing.map(p => p.name).join('、')} 已經在名單裡，日期、次數、狀態會用表單內容更新（評分、性別、同週設定、注意事項保留），並記在異動紀錄。繼續？`)) return;
     clearDemo();
+    const stillMissing = [];
     people.forEach(p => {
-      const m = state.members.find(x => x.name === p.name);
-      if (m) Object.assign(m, p); else state.members.push({ id: newId(), ...p });
+      let m = state.members.find(x => x.name === p.name);
+      const was = m ? seasonSummary(m) : '';
+      if (m) { if (!p.note) delete p.note; Object.assign(m, p); }
+      else { m = { id: newId(), with: {}, ...p }; state.members.push(m); }
+      const now = seasonSummary(m);
+      logChange(m, m && was ? (was === now ? '匯入表單回覆（無變化）' : `匯入表單回覆：${was} → ${now}`) : `匯入表單回覆：${now}`);
+      if (!m.gender) stillMissing.push(m.name);
     });
+    state.members.forEach(m => { if (!m.gender) m.gender = ''; });
     importRows = null; importFile = ''; save(); render();
-    openSheet(`匯入 ${people.length} 人`, (problems.map(p => `<div class="warn">${esc(p)}</div>`).join('') || '<p class="sub">沒有發現問題。</p>') + '<button class="btn primary stack" data-act="goTable">去服事表排班</button>');
+    const passed = people.filter(p => p.pass).map(p => p.name), flex = people.filter(p => p.flex && !p.pass).map(p => p.name);
+    const unrated = state.members.filter(m => !m.level).length;
+    openSheet(`匯入 ${people.length} 人`, `
+      <p class="sub">本季 ${state.dates.length} 週・先 pass ${passed.length} 人${flex.length ? `・可隨意安排 ${flex.length} 人（${esc(flex.join('、'))}）` : ''}</p>
+      ${problems.map(p => `<div class="warn">${esc(p)}</div>`).join('')}
+      ${stillMissing.length ? `<div class="warn">還沒有性別（影響男女平衡）：${esc(stillMissing.join('、'))}。請到「人員」補上。</div>` : ''}
+      ${unrated ? `<div class="warn">${unrated} 人還沒有評分（排班時暫當 3 分）。</div>` : ''}
+      <p class="sub">pass 的人本季不會排。之後有人改變主意，到「人員」改狀態就好，並會留下紀錄。</p>
+      <button class="btn primary stack" data-act="goPeople">去「人員」補性別和評分</button>
+      <button class="btn stack" data-act="goTable">直接去服事表排班</button>`);
   },
+  goPeople() { closeSheet(); actions.tab({ v: 'people' }); },
   async backup() {
     const name = `服事表備份-${iso(new Date())}.json`;
     const file = new File([JSON.stringify(state)], name, { type: 'application/json' });

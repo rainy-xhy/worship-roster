@@ -15,14 +15,21 @@
     ['蔡小恩', 'F', '路得小組', true, i => i % 2 === 1, '', 7]
   ];
 
+  const LEVEL = [4, 3, 2, 2, 4, 3, 2, 1, 2, 3, 2];
+  const WANT = { 1: { min: 2, max: 3 }, 6: { min: 1, max: 3 } };
+  // 序號對序號：[誰, 對方, 'need'|'prefer']
+  const WITH = [[8, 4, 'need'], [7, 5, 'prefer']];
+
   function members(dates) {
-    return PEOPLE.map(([name, gender, group, backup, can, note, base], k) =>
-      ({ id: 'demo' + k, name, gender, group, backup, note, base, dates: dates.filter((_, i) => can(i)) }));
+    const list = PEOPLE.map(([name, gender, group, backup, can, note, base], k) =>
+      ({ id: 'demo' + k, name, gender, group, backup, note, base, level: LEVEL[k], want: WANT[k] || null, pass: false, with: {}, dates: dates.filter((_, i) => can(i)) }));
+    WITH.forEach(([a, b, kind]) => { list[a].with['demo' + b] = kind; });
+    return list;
   }
 
   // 模擬上一季的服事紀錄
   function history(pastDates, Scheduler) {
-    const everyone = PEOPLE.map((p, k) => ({ id: 'demo' + k, gender: p[1], backup: p[3], dates: pastDates }));
+    const everyone = PEOPLE.map((p, k) => ({ id: 'demo' + k, gender: p[1], backup: p[3], level: LEVEL[k], dates: pastDates }));
     return Scheduler.generate({ dates: pastDates, members: everyone, seed: 7 });
   }
 

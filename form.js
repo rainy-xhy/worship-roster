@@ -9,7 +9,7 @@ let message = '';
 
 const seg = (field, options) => `<div class="seg">${options.map(v => `<button type="button" data-field="${field}" data-v="${v}">${v}</button>`).join('')}</div>`;
 const head = `<header><div><small>青崇敬拜團</small><h1>可服事時間</h1><p>${dates.length ? `${dates[0].slice(0, 4)} 年 ${md(dates[0])} – ${md(dates[dates.length - 1])}` : ''}</p></div><span class="pals">${Art.pals()}</span></header>`;
-const foot = '<footer><span>新竹靈糧堂</span><span>青崇敬拜團專用</span></footer>';
+const foot = aboutHtml() + '<footer><span>新竹靈糧堂</span><span>青崇敬拜團專用</span></footer>';
 
 function renderForm() {
   if (!dates.length) {
