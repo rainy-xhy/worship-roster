@@ -244,7 +244,7 @@ const VIEW_KEY = 'worship-view-id', PUB_KEY = 'worship-pub', ME_KEY = 'worship-m
   const v = new URLSearchParams(location.search).get('v');
   if (v && /^[\w-]+$/.test(v)) localStorage.setItem(VIEW_KEY, v);
 }
-const viewId = () => localStorage.getItem(VIEW_KEY);
+const viewId = () => localStorage.getItem(VIEW_KEY) || (typeof PUB_ID !== 'undefined' ? PUB_ID : '');
 // 登入身分（存在這支手機）：{ id, name, group, kind: 'member' | 'leader' }
 const IDENT_KEY = 'worship-id';
 let ident = null;
@@ -325,11 +325,14 @@ function viewLogin() {
   let body;
   if (L.step === 'name') {
     body = `<h2>請輸入你的姓名</h2>
-      <p class="sub">用姓名登入。打全名最準；如果有同名的人，或只打了名字（例如「皓予」），下一步會讓你選是哪一位。</p>
-      ${src ? '' : `<div class="warn">${viewId() ? (pubState === 'offline' ? '讀不到名單，請確認網路後重新開啟。' : pubState === 'empty' ? '團長還沒有發布名單，請稍後再試。' : '讀取名單中…') : '請用團長傳給你的「團員連結」打開這個網頁。'}</div>`}
-      <input id="lname" value="${esc(L.input)}" placeholder="姓名" autocomplete="off" ${src ? '' : 'disabled'}>
+      ${src ? '' : `<div class="warn">${viewId() ? (pubState === 'offline' ? '讀不到名單，請確認網路後重新開啟。' : pubState === 'empty' ? '團長還沒有發布名單，請稍後再試。' : '讀取名單中…') : '這支手機還沒有名單。團員請向團長索取連結；總召請展開下面「我是總召／管理員」。'}</div>`}
+      <input id="lname" value="${esc(L.input)}" placeholder="姓名" autocomplete="off">
       ${L.err ? `<div class="warn">${esc(L.err)}</div>` : ''}
-      <button class="btn primary stack" data-act="loginName" ${src ? '' : 'disabled'}>登入</button>`;
+      <button class="btn primary stack" data-act="loginName">登入</button>
+      ${src ? '' : `<details><summary>我是總召／管理員</summary>
+        <p class="sub">貼上管理員私訊給你的設定碼，就會載入名單。</p>
+        <textarea id="logincode" placeholder="貼上設定碼"></textarea>
+        <button class="btn stack" data-act="loginLoad">載入名單</button></details>`}`;
   } else if (L.step === 'pick') {
     body = `<h2>你是哪一位？</h2><p class="sub">有好幾位符合「${esc(L.input)}」，請點你自己。</p>
       ${L.cands.map((p, i) => `<button class="member" data-act="loginPick" data-i="${i}"><span class="grow"><span class="name">${whoLabel(p)}</span></span><span class="go">›</span></button>`).join('')}
@@ -913,7 +916,7 @@ const actions = {
   memberLink() {
     const id = (sync.url.match(/\/s\/([\w-]+)\/exec/) || [])[1];
     const base = location.hostname.endsWith('github.io') ? location.origin + location.pathname : 'https://rainy-xhy.github.io/worship-roster/';
-    copy(`青崇 vocal 服事表（團員版，不用登入）：\n${base}?v=${id}\n用 Safari 打開後，點下面的分享鈕 →「加入主畫面」，之後就像 App 一樣打開。`);
+    copy(`青崇 vocal 服事表（用姓名登入）：\n${typeof PUB_ID !== 'undefined' && PUB_ID ? base : base + '?v=' + id}\n用 Safari 打開後，點下面的分享鈕 →「加入主畫面」，之後就像 App 一樣打開。`);
   },
   ics() {
     const data = leaderReal() ? buildPub() : pub, me = ident ? ident.name : '';
@@ -944,6 +947,7 @@ const actions = {
     login.err = '';
     const r = lookup(login.input);
     if (!login.input) login.err = '請輸入姓名';
+    else if (!r) login.err = '這支手機還讀不到名單。團員請用團長給的連結；總召請展開「我是總召／管理員」。';
     else if (!r || !r.list.length) login.err = `找不到「${login.input}」。請輸入全名；還是找不到請聯絡團長。`;
     if (login.err) return render();
     if (r.sure) return actions.loginChoose(r.list[0]);
@@ -962,6 +966,16 @@ const actions = {
     login.person = p;
     login.step = hasLocalData() && p.id ? 'pw' : 'code';
     login.err = '';
+    render();
+  },
+  async loginLoad() {
+    try {
+      const c = JSON.parse(decodeURIComponent(escape(atob($('#logincode').value.trim().replace(/^青崇同步[:：]/, '')))));
+      if (!c.u || !c.t) throw new Error('bad');
+      sync = { url: c.u, token: c.t, base: 0 }; saveSync();
+    } catch (e) { login.err = '設定碼不對，請整段複製貼上'; return render(); }
+    await finishConnect();
+    if (!hasLocalData()) { login.err = '連線成功，但雲端還沒有資料。'; return render(); }
     render();
   },
   async loginCode() {
