@@ -1,5 +1,5 @@
 const KEY = 'worship-roster-v1';
-const BUILD = 24;   // 每次發新版和 version.json、sw.js 一起加 1
+const BUILD = 25;   // 每次發新版和 version.json、sw.js 一起加 1
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const G = { M: '男', F: '女' };
