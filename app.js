@@ -1,5 +1,5 @@
 const KEY = 'worship-roster-v1';
-const BUILD = 29;   // 每次發新版和 version.json、sw.js 一起加 1
+const BUILD = 30;   // 每次發新版和 version.json、sw.js 一起加 1
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const G = { M: '男', F: '女' };
@@ -354,7 +354,7 @@ function viewLogin() {
       <button class="btn primary stack" data-act="loginPw">${has ? '登入' : '設定密碼並登入'}</button>`;
   }
   const back = L.step === 'name' ? '' : `<button class="back" data-act="loginBack" aria-label="返回上一頁"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>`;
-  return head('vocal 服事表', '新竹靈糧堂 青崇敬拜團') + `<div class="card">${back}${body}</div>`;
+  return head('服事表', '新竹靈糧堂 青崇敬拜團') + `<div class="card">${back}${body}</div>`;
 }
 
 // 團員版：每個崗位一樣大。講員 → Vocal → 其他崗位（照總表順序）
@@ -375,7 +375,7 @@ function viewMember() {
   const inTab = preview && tab === 'preview';
   const me0 = ident ? ident.name : '';
   const data = preview ? buildPub() : pub;
-  let h = head('vocal 服事表', data && data.weeks.length ? `${data.start.slice(0, 4)} 年 ${md(data.weeks[0].d)} – ${md(data.weeks[data.weeks.length - 1].d)}` : '團員版');
+  let h = head('服事表', data && data.weeks.length ? `${data.start.slice(0, 4)} 年 ${md(data.weeks[0].d)} – ${md(data.weeks[data.weeks.length - 1].d)}` : '團員版');
   if (!inTab) h += `<p class="sub" style="margin:0 4px 10px">登入：<b>${esc(me0)}</b>${ident.group ? '（' + esc(ident.group) + '）' : ''}　<button class="mini" data-act="logout">不是我／登出</button></p>`;
   if (inTab) h += `<div class="ok">預覽：這是團員看到的樣子（用你目前的資料即時顯示，按「發布給團員」團員才會看到）</div>`;
   else if (preview) h += `<div class="ok">預覽中：這是團員看到的樣子 <button class="mini" data-act="backLeader">回到團長版</button></div>`;
@@ -439,7 +439,7 @@ function accountCard() {
 }
 
 function viewTable() {
-  let h = head('vocal 服事表', season());
+  let h = head('服事表', season());
   if (!canRole('vocal')) return h + `<div class="card"><h2>${esc(roleName(leaderOf(ident.id) || ''))} 總召</h2>
     <p class="sub">目前排班功能先開放 Vocal。你的崗位的排班會在之後加入；現在可以到「同工」看和調整你崗位的同工資料。</p></div>`;
   if (!state.members.length) return h + `<div class="card"><h2>還沒有人員</h2>
@@ -879,7 +879,7 @@ function playShuffle(done) {
 }
 
 function scheduleText() {
-  return '青崇敬拜團 vocal 服事表\n' + state.dates.map(d => {
+  return '青崇敬拜團服事表\n' + state.dates.map(d => {
     const names = (state.schedule[d] || []).map(member).filter(Boolean).map(m => m.name);
     const subs = subsFor(d).slice(0, 3).map(s => s.member.name);
     return `\n${md(d)}（六）${state.events[d] ? '・' + state.events[d] : ''}\n服事：${names.join('、') || '（未定）'}\n備用：${subs.join('、') || '無'}`;
@@ -928,7 +928,7 @@ const actions = {
   memberLink() {
     const id = (sync.url.match(/\/s\/([\w-]+)\/exec/) || [])[1];
     const base = location.hostname.endsWith('github.io') ? location.origin + location.pathname : 'https://rainy-xhy.github.io/worship-roster/';
-    copy(`青崇 vocal 服事表（用姓名登入）：\n${typeof PUB_ID !== 'undefined' && PUB_ID ? base : base + '?v=' + id}\n用 Safari 打開後，點下面的分享鈕 →「加入主畫面」，之後就像 App 一樣打開。`);
+    copy(`青崇敬拜團服事表（用姓名登入）：\n${typeof PUB_ID !== 'undefined' && PUB_ID ? base : base + '?v=' + id}\n用 Safari 打開後，點下面的分享鈕 →「加入主畫面」，之後就像 App 一樣打開。`);
   },
   ics() {
     const data = leaderReal() ? buildPub() : pub, me = ident ? ident.name : '';
@@ -1272,7 +1272,7 @@ const actions = {
     let p = person(bdraft.id);
     const wasVocal = p ? isVocalP(p) : false, wantVocal = bdraft.roles.includes('vocal');
     const others = bdraft.roles.filter(r => r !== 'vocal');
-    if (p && wasVocal && !wantVocal && !confirm(`把 ${p.name} 從 vocal 移除？他在 vocal 服事表和歷史紀錄裡的名字會拿掉，vocal 的評分和評語也會清掉。`)) return;
+    if (p && wasVocal && !wantVocal && !confirm(`把 ${p.name} 從 vocal 移除？他在 vocal 的服事表和歷史紀錄裡的名字會拿掉，vocal 的評分和評語也會清掉。`)) return;
     if (!p) p = { id: bdraft.id };
     Object.assign(p, { name, gender: bdraft.gender, group, roles: others });
     others.forEach(r => (state.roleOrder ||= []).includes(r) || state.roleOrder.push(r));
