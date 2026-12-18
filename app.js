@@ -1,5 +1,5 @@
 const KEY = 'worship-roster-v1';
-const BUILD = 28;   // 每次發新版和 version.json、sw.js 一起加 1
+const BUILD = 29;   // 每次發新版和 version.json、sw.js 一起加 1
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const G = { M: '男', F: '女' };
@@ -816,10 +816,13 @@ function playShuffle(done) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return done();
   const COLS = 7, ROWS = 6, TOTAL = 5400, DROP = 500;
   // 先把整局模擬好：每顆棋子的顏色、落在哪一欄，以及第一次連成四子的時間點
-  const pool = state.members.map(m => (m.gender === 'M' || m.gender === 'F' ? m.gender : 'N'));
-  while (pool.length < 14) pool.push(pool[pool.length % Math.max(1, state.members.length)] || 'M');
+  // 只放有設定性別的人；棋子上寫名字最後一個字（皓予 → 予）。還沒設性別的先不放
+  const base = state.members.filter(m => m.gender === 'M' || m.gender === 'F').map(m => ({ g: m.gender, ch: [...m.name].slice(-1)[0] || '' }));
+  const pool = base.length ? base.slice() : [{ g: 'M', ch: '' }, { g: 'F', ch: '' }];
+  while (pool.length < 14) pool.push(pool[pool.length % Math.max(1, base.length || 2)]);
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
-  const colors = pool.slice(0, 28);
+  const picked = pool.slice(0, 28), chars = picked.map(x => x.ch);
+  const colors = picked.map(x => x.g);
   const grid = Array.from({ length: COLS }, () => []);
   const run = (col, row, color) => {            // 這顆棋子放下後，四個方向各連幾顆
     let best = { n: 1, cells: [[col, row]] };
@@ -846,19 +849,19 @@ function playShuffle(done) {
     }
     const row = grid[col].length;
     grid[col][row] = color;
-    plays.push({ col, row, color });
+    plays.push({ col, row, color, ch: chars[plays.length] });
     const r = run(col, row, color);
     if (r.n >= 4) { win = { at: plays.length - 1, cells: r.cells }; break; }
   }
   const gap = Math.min(300, 3900 / Math.max(plays.length, 1));
   const cell = (col, row) => `left:calc(var(--c)*${col});top:calc(var(--c)*${ROWS - 1 - row});--r:${ROWS - 1 - row}`;
-  const pieces = plays.map((p, i) => `<div class="pc ${p.color}" data-c="${p.col}" data-r="${p.row}" style="${cell(p.col, p.row)};animation-delay:${(i * gap).toFixed(0)}ms"><i></i></div>`).join('');
+  const pieces = plays.map((p, i) => `<div class="pc ${p.color}" data-c="${p.col}" data-r="${p.row}" style="${cell(p.col, p.row)};animation-delay:${(i * gap).toFixed(0)}ms"><i>${esc(p.ch)}</i></div>`).join('');
   const box = document.createElement('div');
   box.className = 'loading';
   box.innerHTML = `<div class="c4"><div class="pcs">${pieces}</div><div class="grid"></div></div>
     <div class="road"><div class="bush"></div><div class="ground"></div><div class="dashes"></div>
       <div class="rider crane">${Art.flyCrane()}</div><div class="rider dog">${Art.runDog()}</div>
-      <svg class="cross" viewBox="0 0 54 112"><rect x="21" y="2" width="12" height="108" rx="3" fill="#d9a441"/><rect x="3" y="26" width="48" height="12" rx="3" fill="#d9a441"/><rect x="24" y="6" width="3" height="100" fill="#f4d58a" opacity=".7"/><rect x="7" y="29" width="40" height="3" fill="#f4d58a" opacity=".7"/></svg></div>`;
+      <img class="cross" src="img/cross.png" alt=""></div>`;
   document.body.append(box);
   if (win) {
     setTimeout(() => {
