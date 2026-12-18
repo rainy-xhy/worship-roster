@@ -48,9 +48,118 @@ let query = '';
 let draft = null;
 
 function save() {
+  state.updatedAt = Date.now();
   try { localStorage.setItem(KEY, JSON.stringify(state)); }
   catch (e) { alert('儲存失敗，請先到「設定」匯出備份。'); }
+  queuePush();
 }
+
+// ===== 雲端同步：資料存在使用者自己的 Google 雲端硬碟（Apps Script 網路應用程式）=====
+const SYNC_KEY = 'worship-roster-sync';
+let sync = null;
+try { sync = JSON.parse(localStorage.getItem(SYNC_KEY)); } catch (e) { /* 沒設定 */ }
+const saveSync = () => (sync ? localStorage.setItem(SYNC_KEY, JSON.stringify(sync)) : localStorage.removeItem(SYNC_KEY));
+let pushTimer = 0, syncBusy = false, lastCheck = 0, pendingCloud = null;
+const stamp = t => (t ? new Date(t).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '尚未');
+const syncOn = () => !!(sync && sync.url);
+
+async function cloud(body) {
+  const r = await fetch(sync.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ token: sync.token, ...body }) });
+  const j = await r.json();
+  if (j.error) throw new Error(j.error === 'token' ? '同步密碼不對' : j.error);
+  return j;
+}
+function syncStatus() {
+  const el = document.getElementById('syncstat');
+  if (!el || !sync) return;
+  el.innerHTML = sync.error ? `<span style="color:var(--bad)">上次同步失敗：${esc(sync.error)}（資料還在這支手機，連上網會再試）</span>` : `已開啟・上次同步 ${stamp(sync.last)}`;
+}
+function queuePush() {
+  if (!syncOn()) return;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => push(), 2500);
+}
+async function push(force) {
+  if (!syncOn()) return;
+  if (syncBusy) return queuePush();
+  syncBusy = true;
+  try {
+    const at = state.updatedAt || Date.now();
+    const j = await cloud({ op: 'put', baseAt: sync.base || 0, updatedAt: at, force: !!force, data: state });
+    if (j.conflict) { syncBusy = false; return askConflict(j); }
+    sync.base = j.updatedAt; sync.last = Date.now(); sync.error = ''; saveSync();
+  } catch (e) { sync.error = /fetch|network/i.test(e.message) ? '沒有網路' : e.message; saveSync(); }
+  syncBusy = false;
+  syncStatus();
+}
+function applyCloud(j) {
+  state = upgrade(j.data);
+  state.updatedAt = j.updatedAt;
+  localStorage.setItem(KEY, JSON.stringify(state));
+  sync.base = j.updatedAt; sync.last = Date.now(); sync.error = ''; saveSync();
+  pendingCloud = null; closeSheet(); if (!state.members.length) tab = 'data'; render();
+}
+function askConflict(j) {
+  pendingCloud = j;
+  openSheet('兩邊的資料不一樣', `<p class="sub">雲端的版本：${stamp(j.updatedAt)}（${(j.data.members || []).length} 人）<br>這支手機的版本：${stamp(state.updatedAt)}（${state.members.length} 人）</p>
+    <p class="sub">通常是別台裝置、或別人改過。選一邊留下；沒選的那邊會被蓋掉（雲端每天另存一份備份，可以救回）。</p>
+    <button class="btn primary stack" data-act="useCloud">用雲端的</button>
+    <button class="btn stack" data-act="useLocal">用這支手機的，蓋掉雲端</button>`);
+}
+// 開啟 App 或回到前景時：雲端比較新就更新；手機有新改動就上傳
+async function syncStart(first) {
+  if (!syncOn() || syncBusy) return;
+  lastCheck = Date.now();
+  try {
+    const j = await cloud({ op: 'get' });
+    const base = sync.base || 0;
+    if (!j.data) return push(true);
+    if (first) {
+      if (!state.members.length) return applyCloud(j);
+      return j.updatedAt === state.updatedAt ? (sync.base = j.updatedAt, saveSync(), syncStatus()) : askConflict(j);
+    }
+    if (j.updatedAt > base) {
+      if ((state.updatedAt || 0) > base) askConflict(j); else { applyCloud(j); toast('已更新成雲端最新資料'); }
+    } else if ((state.updatedAt || 0) > base) push();
+    else { sync.last = Date.now(); sync.error = ''; saveSync(); syncStatus(); }
+  } catch (e) { sync.error = /fetch|network/i.test(e.message) ? '沒有網路' : e.message; saveSync(); syncStatus(); }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && syncOn() && Date.now() - lastCheck > 30000) syncStart(); });
+
+// 產生要貼到 Google Apps Script 的程式（密碼寫在裡面）
+function syncScript(token) {
+  return `// 青崇服事表：雲端同步（資料存在你自己的 Google 雲端硬碟）
+var TOKEN = ${JSON.stringify(token)};
+var NAME = '青崇服事表資料.json';
+function out(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+function file() { var it = DriveApp.getFilesByName(NAME); return it.hasNext() ? it.next() : DriveApp.createFile(NAME, '', 'application/json'); }
+function readAll() { var t = file().getBlob().getDataAsString(); return t ? JSON.parse(t) : null; }
+function doGet() { return out({ ok: true, name: '青崇服事表同步' }); }
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var b = JSON.parse(e.postData.contents);
+    if (b.token !== TOKEN) return out({ error: 'token' });
+    var cur = readAll();
+    if (b.op === 'ping') return out({ ok: true, has: !!cur });
+    if (b.op === 'get') return out({ ok: true, updatedAt: cur ? cur.updatedAt : 0, data: cur ? cur.data : null });
+    if (b.op === 'put') {
+      if (cur && !b.force && cur.updatedAt > (b.baseAt || 0) && cur.updatedAt !== b.updatedAt) return out({ conflict: true, updatedAt: cur.updatedAt, data: cur.data });
+      var text = JSON.stringify({ updatedAt: b.updatedAt, data: b.data });
+      file().setContent(text);
+      var day = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
+      var dn = '青崇服事表備份-' + day + '.json';
+      var it = DriveApp.getFilesByName(dn);
+      if (it.hasNext()) it.next().setContent(text); else DriveApp.createFile(dn, text, 'application/json');
+      return out({ ok: true, updatedAt: b.updatedAt });
+    }
+    return out({ error: 'op' });
+  } finally { lock.releaseLock(); }
+}
+`;
+}
+const randomToken = () => [...crypto.getRandomValues(new Uint8Array(18))].map(b => b.toString(36).padStart(2, '0')).join('');
 const member = id => state.members.find(m => m.id === id);
 const newId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const isPinned = (d, id) => (state.pinned[d] || []).includes(id);
@@ -99,6 +208,7 @@ function render() {
   $('#main').className = animate ? 'enter' : '';
   animate = false;
   $('#main').innerHTML = { table: viewTable, people: viewPeople, data: viewData }[tab]() + FOOTER;
+  syncStatus();
 }
 
 const head = (title, sub) => `<header><div><small>青崇敬拜團</small><h1>${title}</h1><p>${sub}</p></div><span class="pals">${Art.pals()}</span></header>`;
@@ -137,12 +247,12 @@ function viewTable() {
     const team = (state.schedule[d] || []).map(member).filter(Boolean);
     const warns = Scheduler.weekWarnings(state.schedule, state.dates, state.members, d, before(), extraIds());
     const exs = (state.extra || {})[d] || [];
-    const avg = team.length ? (team.reduce((a, m) => a + lvl(m), 0) / team.length).toFixed(1) : '';
+    const avg = team.length ? team.reduce((a, m) => a + lvl(m), 0) : '';
     const subs = subsFor(d);
     const pill = (s, i) => `<button class="pill" data-act="useSub" data-date="${d}" data-id="${s.member.id}"><i class="${s.member.gender}">${i + 1}</i>${esc(s.member.name)}${s.member.backup ? ' <span class="sub">補</span>' : ''}${s.distance === 1 ? ' <span class="sub">連週</span>' : ''}</button>`;
     h += `<div class="card week ${d === next ? 'next' : ''}">
       <div class="week-head"><span class="cal"><i>${fromIso(d).getMonth() + 1} 月</i><b>${fromIso(d).getDate()}</b></span>
-      <div class="grow"><span class="sub">週六青崇${d === next ? '・下一場' : ''}</span>${state.events[d] ? `<br><span class="event">${esc(state.events[d])}</span>` : ''}${avg ? `<span class="sub">${state.events[d] ? '　' : '・'}平均 ${avg} 分</span>` : ''}</div>
+      <div class="grow"><span class="sub">週六青崇${d === next ? '・下一場' : ''}</span>${state.events[d] ? `<br><span class="event">${esc(state.events[d])}</span>` : ''}${avg ? `<span class="sub">${state.events[d] ? '　' : '・'}總分 ${avg}</span>` : ''}</div>
       <button class="mini ${state.locked[d] ? 'on' : ''}" data-act="lock" data-date="${d}">${state.locked[d] ? '已鎖定' : '鎖定'}</button></div>
       ${team.map(m => `<button class="member" data-act="edit" data-date="${d}" data-id="${m.id}">${avatar(m)}
         <span class="grow"><span class="name">${esc(m.name)}</span><br><span class="sub">${G[m.gender] || '性別未設定'}${m.group ? '・' + esc(m.group) : ''}・${lvl(m)} 分${m.backup ? '・補位' : ''}${isPinned(d, m.id) ? ' <span class="pin">指定</span>' : ''}</span></span><span class="go">換人</span></button>`).join('')}
@@ -242,11 +352,36 @@ function viewData() {
   <div class="card"><h2>補位的人怎麼排</h2>
     <div class="seg"><button data-act="backupOnce" data-v="1" class="${state.backupOnce ? 'on' : ''}">跟大家平均</button>
     <button data-act="backupOnce" data-v="" class="${state.backupOnce ? '' : 'on'}">缺人才用補位</button></div></div>
+  ${syncCard()}
   <div class="card"><h2>資料</h2><p class="sub">資料只存在這支手機，建議每季排完備份一次。</p>
     <button class="btn" data-act="demo">載入示範資料</button>
     <button class="btn" data-act="backup">匯出備份檔</button>
     <label class="btn file stack">還原備份<input type="file" id="restore" accept=".json"></label>
     <button class="btn danger stack" data-act="reset">清除全部資料</button></div>`;
+}
+
+function syncCard() {
+  if (syncOn()) return `<div class="card"><h2>雲端同步</h2>
+    <p class="sub" id="syncstat"></p>
+    <p class="sub">所有改動會自動存到你 Google 雲端硬碟的「青崇服事表資料.json」，每天另存一份備份。換手機、或讓其他負責人一起用，都用同一份。</p>
+    <button class="btn primary" data-act="syncNow">立即同步</button>
+    <button class="btn stack" data-act="syncCode">複製「設定碼」給另一支手機／另一位負責人</button>
+    <button class="btn danger stack" data-act="syncOff">關閉同步（雲端資料保留）</button></div>`;
+  return `<div class="card"><h2>雲端同步（建議開啟）</h2>
+    <p class="sub">資料現在只存在這支手機。開啟後，所有改動會自動存進你自己的 Google 雲端硬碟；換手機或多人共用都不用重打。更新程式版本也不會動到資料。</p>
+    <button class="btn primary" data-act="syncScript">① 複製同步程式</button>
+    <a class="btn" href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">② 開啟 Google Apps Script</a>
+    <details><summary>③ 貼上並部署（只要做一次） ▾</summary><p class="sub">
+      a. 檔案 Code.gs 的內容全部刪掉，貼上剛複製的程式，存檔<br>
+      b. 右上「部署」→「新增部署作業」→ 類型選「網路應用程式」<br>
+      c. 執行身分：<b>我</b>；誰可以存取：<b>所有人</b>（有密碼保護，只有這個 App 知道）<br>
+      d. 按「部署」，第一次要授權：選帳號 → 進階 → 前往（不安全）→ 允許<br>
+      e. 複製「網路應用程式網址」（結尾是 /exec），貼到下面</p></details>
+    <label>網路應用程式網址</label><input id="syncurl" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off">
+    <button class="btn green stack" data-act="syncConnect">④ 連線</button>
+    <details><summary>已經有設定碼（另一支手機／另一位負責人） ▾</summary>
+      <textarea id="synccode" placeholder="貼上設定碼"></textarea>
+      <button class="btn stack" data-act="syncJoin">用設定碼連線</button></details></div>`;
 }
 
 // 早於新開始日的存進歷史；落在新範圍內的歷史拿回來
@@ -443,6 +578,31 @@ async function copy(text) {
 const actions = {
   tab: e => { tab = e.v; animate = true; render(); window.scrollTo(0, 0); },
   close: closeSheet,
+  syncScript() {
+    sync = sync || {};
+    sync.token ||= randomToken(); saveSync();
+    copy(syncScript(sync.token));
+  },
+  async syncConnect() {
+    const url = $('#syncurl').value.trim();
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/.test(url)) return alert('網址不對。要貼「網路應用程式網址」，開頭是 https://script.google.com/macros/s/，結尾是 /exec');
+    if (!sync || !sync.token) return alert('請先按「① 複製同步程式」，貼到 Google 部署之後再連線（密碼是跟程式一起產生的）。');
+    sync.url = url; sync.base = 0; saveSync();
+    await finishConnect();
+  },
+  async syncJoin() {
+    try {
+      const c = JSON.parse(decodeURIComponent(escape(atob($('#synccode').value.trim().replace(/^青崇同步[:：]/, '')))));
+      if (!c.u || !c.t) throw new Error('bad');
+      sync = { url: c.u, token: c.t, base: 0 }; saveSync();
+    } catch (e) { return alert('設定碼不對，請整段複製貼上'); }
+    await finishConnect();
+  },
+  syncNow() { syncStart(); toast('同步中…'); },
+  syncCode() { copy('青崇同步：' + btoa(unescape(encodeURIComponent(JSON.stringify({ u: sync.url, t: sync.token }))))); },
+  syncOff() { if (!confirm('關閉這支手機的同步？雲端上的資料會保留。')) return; sync = null; saveSync(); render(); },
+  useCloud() { if (pendingCloud) applyCloud(pendingCloud); },
+  async useLocal() { closeSheet(); await push(true); toast(sync.error ? '上傳失敗' : '已用這支手機的資料蓋掉雲端'); },
   gformScript() {
     const dates = saturdays($('#fstart').value || nextSeason().start, $('#fend').value || nextSeason().end);
     const skip = Importer.parseDates($('#fskip').value, dates).dates;
@@ -757,6 +917,20 @@ const actions = {
   }
 };
 
+async function finishConnect() {
+  try {
+    await cloud({ op: 'ping' });
+  } catch (e) {
+    sync.url = '';
+    saveSync();
+    return alert(`連不上（${e.message}）。請確認：部署時「誰可以存取」選「所有人」、網址是 /exec 結尾，而且貼的程式是這個 App 剛複製的那一份。`);
+  }
+  render();
+  toast('連線成功');
+  await syncStart(true);
+  render();
+}
+
 function clearDemo() {
   if (state.members.some(m => m.id.startsWith('demo')) && confirm('目前有示範資料。要先清掉示範資料嗎？')) {
     state = Object.assign(defaultState(), { start: state.start, end: state.end, dates: state.dates });
@@ -801,4 +975,5 @@ document.addEventListener('change', async e => {
 });
 
 render();
+syncStart(true);
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');

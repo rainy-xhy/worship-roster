@@ -1,6 +1,8 @@
 // 關於我們：空白的欄位不顯示
 const ABOUT = {
   time: '每週六下午 4:30 – 6:00',
+  place: '新竹靈糧堂 二館B2會堂',
+  practice: '每週六 13:30 – 16:00',
   phone: '',      // 例：'03-123-4567'
   email: '',
   feedback: '',   // 意見回饋表單網址（沒填就用 email）
@@ -12,7 +14,7 @@ const ABOUT = {
   links: [
     ['近期活動', 'https://linktr.ee/bolcchcyouth'],
     ['新竹靈糧堂官方網站', 'https://www.llt.org.tw/%E9%A6%96%E9%A0%81'],
-    ['FB 活動照片社團（私密，需申請加入）', 'https://www.facebook.com/groups/327563367429181'],
+    ['FB 活動照片社團', 'https://www.facebook.com/groups/327563367429181'],
     ['青少年 FB 舊社團', 'https://www.facebook.com/profile.php?id=100064395985630']
   ]
 };
@@ -32,7 +34,8 @@ function aboutHtml() {
   const rows = [ABOUT.phone && ['電話', `<a href="tel:${esc(ABOUT.phone.replace(/[^\d+]/g, ''))}">${esc(ABOUT.phone)}</a>`],
     ABOUT.email && ['Email', `<a href="mailto:${esc(ABOUT.email)}">${esc(ABOUT.email)}</a>`]].filter(Boolean);
   return `<section class="about"><img class="logo" src="img/logo.png" alt="" onerror="this.remove()"><h2>關於我們</h2>
-    <p>新竹靈糧堂 青崇敬拜團${ABOUT.time ? '<br>' + esc(ABOUT.time) + ' 青年崇拜' : ''}</p>
+    <p><b>新竹靈糧堂 青崇敬拜團</b></p>
+    <dl class="when">${ABOUT.time ? `<dt>青年崇拜</dt><dd>${esc(ABOUT.time)}</dd>` : ''}${ABOUT.place ? `<dt>地點</dt><dd>${esc(ABOUT.place)}</dd>` : ''}${ABOUT.practice ? `<dt>敬拜團團練</dt><dd>${esc(ABOUT.practice)}</dd>` : ''}</dl>
     ${social ? `<div class="socials">${social}</div>` : ''}
     ${ABOUT.links.length ? `<div class="links">${ABOUT.links.map(([t, u]) => `<a href="${esc(u)}" ${ext}>${esc(t)}<span>›</span></a>`).join('')}</div>` : ''}
     ${rows.length ? `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` : ''}

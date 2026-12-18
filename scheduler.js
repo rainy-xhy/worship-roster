@@ -16,7 +16,7 @@
     under: 300,        // 少於本人填的「想服事次數」下限（每少一次）
     need: 5000,        // 「一定要和某人同週」的人，單獨被排
     prefer: 150,       // 希望同週的兩人，一個上場、另一個明明可以卻沒上場
-    level: 300,        // 每週平均評分偏離整體平均（平方）
+    level: 35,         // 每週總分偏離（人數 × 平均分）的平方；4 分可以頂兩個 2 分
     mentor: 900        // 有 1 分新手、同週卻沒有 3 分以上的人帶
   };
   const TARGET = 3, MIN = 2;
@@ -110,8 +110,8 @@
       const known = team.map(i => members[i].gender).filter(Boolean);
       if (team.length >= 2 && known.length === team.length && known.every(g => g === known[0])) c += W.sameGender;
       if (team.length) {
-        const avg = team.reduce((a, i) => a + lv(members[i]), 0) / team.length;
-        c += W.level * (avg - mean) ** 2;
+        const sum = team.reduce((a, i) => a + lv(members[i]), 0);
+        c += W.level * (sum - mean * team.length) ** 2;
         if (team.some(i => lv(members[i]) === 1) && !team.some(i => lv(members[i]) >= 3)) c += W.mentor;
       }
       team.forEach(i => {

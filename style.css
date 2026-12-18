@@ -180,3 +180,5 @@ header .leg{animation:none}
 .links{display:flex;flex-direction:column;gap:6px;margin:0 0 12px}
 .about .links a{display:flex;justify-content:space-between;align-items:center;min-height:44px;padding:0 16px;border-radius:14px;background:var(--card);color:var(--ink);font-size:15px;font-weight:600;text-align:left}
 .links span{color:var(--sub);font-size:20px}
+.about .when{margin:0 0 14px;color:var(--ink);font-size:14px;text-align:left;display:inline-grid}
+.about .when dt{color:var(--sub)}

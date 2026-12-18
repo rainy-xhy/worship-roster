@@ -124,12 +124,13 @@ for (let seed = 1; seed <= 20; seed++) {
 
 // ===== 評分、同週、想服事次數、pass、其他服事 =====
 const L = (id, g, lv, ds, extra = {}) => ({ id, name: id, gender: g, level: lv, dates: ds, backup: false, ...extra });
-// 評分：每週平均盡量一樣（4+1 不要全擠在同一週）
+// 評分：每週「總分」盡量接近（4 分的人可以搭兩個 2 分），仍以 3 人為主
 for (let seed = 1; seed <= 10; seed++) {
   const ms = [L('a', 'M', 4, dates), L('b', 'F', 4, dates), L('c', 'M', 1, dates), L('d', 'F', 1, dates), L('e', 'M', 3, dates), L('f', 'F', 2, dates), L('g', 'M', 2, dates), L('h', 'F', 3, dates)];
   const s = S.generate({ dates, members: ms, seed });
-  const avg = dates.map(d => s[d].reduce((a, id) => a + ms.find(m => m.id === id).level, 0) / s[d].length);
-  assert(Math.max(...avg) - Math.min(...avg) <= 1.1, '評分不平均 ' + avg.map(x => x.toFixed(1)));
+  const sum = dates.map(d => s[d].reduce((a, id) => a + ms.find(m => m.id === id).level, 0));
+  assert(Math.max(...sum) - Math.min(...sum) <= 3, '總分不平均 ' + sum);
+  dates.forEach(d => assert.strictEqual(s[d].length, 3));
   dates.forEach(d => assert.deepStrictEqual(S.weekWarnings(s, dates, ms, d).filter(w => /新手/.test(w)), [], '1 分沒人帶'));
 }
 // 一定要同週：妹妹出現時姊姊一定在；姊姊可以單獨
