@@ -21,7 +21,7 @@ function defaultState() {
   const start = iso(new Date(now.getFullYear(), q * 3, 1));
   const end = iso(new Date(now.getFullYear(), q * 3 + 3, 0));
   // schedule 是本季；history 是以前各季
-  return { start, end, dates: saturdays(start, end), members: [], schedule: {}, history: {}, locked: {}, pinned: {}, events: {}, extra: {}, sheetUrl: '', generated: false, day: 6, backupOnce: true, seed: 1 };
+  return { start, end, dates: saturdays(start, end), members: [], schedule: {}, history: {}, locked: {}, pinned: {}, events: {}, extra: {}, info: {}, sheetUrl: '', otherUrl: '', generated: false, day: 6, backupOnce: true, seed: 1 };
 }
 
 let state = defaultState();
@@ -40,6 +40,7 @@ function upgrade(saved) {
 }
 try { const saved = JSON.parse(localStorage.getItem(KEY)); if (saved) state = upgrade(saved); } catch (e) { console.error(e); }
 let tab = state.members.length ? 'table' : 'data';
+let otherPlan = null;
 let importRows = null;
 let importFile = '';
 let preset = null;
@@ -175,11 +176,19 @@ const member = id => state.members.find(m => m.id === id);
 const newId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const isPinned = (d, id) => (state.pinned[d] || []).includes(id);
 const before = () => state.dates.length ? state.history[shift(state.dates[0], -7)] || [] : [];
+// 其他位置的表常只寫名字不寫姓（「芷謙」），所以：全名相同，或名字（2 字以上）剛好是某一位全名的結尾且只有一位
+const sameName = (a, b) => a === b || (Math.min(a.length, b.length) >= 2 && (a.endsWith(b) || b.endsWith(a)));
+function matchMember(name) {
+  const exact = state.members.find(m => m.name === name);
+  if (exact) return exact;
+  const hit = name.length >= 2 ? state.members.filter(m => m.name.endsWith(name)) : [];
+  return hit.length === 1 ? hit[0] : null;
+}
 // 其他服事（講員、樂器…）裡，名字對得上名單的人：{ 日期: [id] }
 const extraIds = () => {
   const o = {};
   Object.entries(state.extra || {}).forEach(([d, list]) => {
-    const ids = list.map(x => (state.members.find(m => m.name === x.name) || {}).id).filter(Boolean);
+    const ids = list.map(x => (matchMember(x.name) || {}).id).filter(Boolean);
     if (ids.length) o[d] = ids;
   });
   return o;
@@ -232,7 +241,7 @@ function buildPub() {
   return {
     at: Date.now(), start: state.start, end: state.end,
     weeks: state.dates.map(d => ({
-      d, e: state.events[d] || '',
+      d, e: state.events[d] || '', th: (state.info[d] || {}).theme || '', pr: (state.info[d] || {}).practice || '', g: (state.info[d] || {}).songs || [],
       t: (state.schedule[d] || []).map(member).filter(Boolean).map(m => m.name),
       s: state.generated ? subsFor(d).slice(0, 3).map(x => x.member.name) : [],
       x: (ex[d] || []).map(y => [y.role, y.name])
@@ -281,23 +290,29 @@ function viewMember() {
   let h = head('vocal 服事表', data && data.weeks.length ? `${data.start.slice(0, 4)} 年 ${md(data.weeks[0].d)} – ${md(data.weeks[data.weeks.length - 1].d)}` : '團員版');
   if (preview) h += `<div class="ok">預覽中：這是團員看到的樣子 <button class="mini" data-act="backLeader">回到團長版</button></div>`;
   if (!data) return h + `<div class="card sub">${pubState === 'offline' ? '讀不到服事表，請確認網路後重新開啟。' : pubState === 'empty' ? '團長還沒有發布服事表，請稍後再看。' : '讀取中…'}</div>` + (preview ? '' : `<div class="card">${leaderLoginHtml()}</div>`);
-  const names = [...new Set(data.weeks.flatMap(w => w.t.concat(w.s)))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+  const all = [...new Set(data.weeks.flatMap(w => w.t.concat(w.s, w.x.map(y => y[1]))))];
+  // 同一個人在不同表上可能寫全名或只寫名字：留全名
+  const names = all.filter(n => !all.some(o => o !== n && o.length > n.length && o.endsWith(n))).sort((a, b) => a.localeCompare(b, 'zh-Hant'));
   const me = localStorage.getItem(ME_KEY) || '';
   const today = iso(new Date());
-  const mine = data.weeks.filter(w => w.t.includes(me));
+  const roles = w => (me ? w.t.filter(n => n === me).map(() => 'vocal').concat(w.x.filter(y => sameName(y[1], me)).map(y => y[0])) : []);
+  const mine = data.weeks.filter(w => roles(w).length);
   const nextMine = mine.find(w => w.d >= today);
   const next = data.weeks.find(w => w.d >= today);
   h += `<div class="card"><label style="margin-top:0">我是</label>
     <select id="me"><option value="">（選你的名字，會標出你的服事）</option>${names.map(n => `<option ${n === me ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
-    ${me ? (nextMine ? `<div class="ok" style="margin-top:12px">你的下一次服事：<b>${md(nextMine.d)}（六）</b>・和 ${esc(nextMine.t.filter(n => n !== me).join('、') || '—')}</div>`
-      : `<div class="warn" style="margin-top:12px">本季接下來沒有排到你${mine.length ? '' : '（本季目前沒有）'}。</div>`) : ''}</div>`;
+    ${me ? (nextMine ? `<div class="ok" style="margin-top:12px">你的下一次服事：<b>${md(nextMine.d)}（六）${esc(roles(nextMine).join('、'))}</b>${nextMine.t.includes(me) ? '・和 ' + esc(nextMine.t.filter(n => n !== me).join('、') || '—') : ''}</div>`
+      : `<div class="warn" style="margin-top:12px">本季接下來沒有排到你${mine.length ? '' : '（本季目前沒有）'}。</div>`) : ''}
+    ${me ? `<label>提醒（加入行事曆）</label><div class="two"><select id="lead">${[[0, '當天'], [1, '前 1 天'], [2, '前 2 天'], [3, '前 3 天'], [5, '前 5 天'], [7, '前 1 週'], [14, '前 2 週']].map(([v, t]) => `<option value="${v}" ${String(v) === (localStorage.getItem('worship-lead') || '2') ? 'selected' : ''}>${t}提醒</option>`).join('')}</select>
+      <button class="btn" data-act="ics">加入行事曆</button></div><p class="sub">會把你本季的服事加進手機行事曆，並在設定的時間提醒你。服事表有調整時，再按一次就會更新同一筆。</p>` : ''}</div>`;
   data.weeks.forEach(w => {
-    const isMine = w.t.includes(me), past = w.d < today;
+    const isMine = roles(w).length > 0, past = w.d < today;
     h += `<div class="card week ${w.d === (next || {}).d ? 'next' : ''} ${isMine ? 'mine' : ''} ${past ? 'past' : ''}">
       <div class="week-head"><span class="cal"><i>${fromIso(w.d).getMonth() + 1} 月</i><b>${fromIso(w.d).getDate()}</b></span>
-      <div class="grow"><span class="sub">週六青崇${w.d === (next || {}).d ? '・下一場' : ''}${isMine ? '・你服事' : ''}</span>${w.e ? `<br><span class="event">${esc(w.e)}</span>` : ''}</div></div>
+      <div class="grow"><span class="sub">週六青崇${w.d === (next || {}).d ? '・下一場' : ''}${isMine ? '・你服事：' + esc(roles(w).join('、')) : ''}${w.th ? '・' + esc(w.th) : ''}</span>${w.e ? `<br><span class="event">${esc(w.e)}</span>` : ''}${w.pr ? `<br><span class="sub">團練 ${esc(w.pr)}</span>` : ''}</div></div>
       ${w.t.length ? w.t.map(n => `<div class="member"><span class="avatar ${n === me ? 'F' : ''}">${esc([...n].slice(-1)[0])}</span><span class="grow"><span class="name">${esc(n)}</span></span></div>`).join('') : '<p class="sub">還沒有安排</p>'}
-      ${w.x.length ? `<div class="chips">${w.x.map(([r, n]) => `<span class="chip">${esc(r)}：${esc(n)}</span>`).join('')}</div>` : ''}
+      ${w.x.length ? `<div class="chips">${w.x.map(([r, n]) => `<span class="chip ${me && sameName(n, me) ? 'mine' : ''}">${esc(r)}：${esc(n)}</span>`).join('')}</div>` : ''}
+      ${(w.g || []).length ? `<p class="songs"><b>歌曲</b>${w.g.map(([t, u]) => (/^https?:/.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>` : esc(t))).join('<i>・</i>')}</p>` : ''}
       ${w.s.length ? `<p class="sub" style="margin:8px 0 0">備用：${esc(w.s.join('、'))}</p>` : ''}</div>`;
   });
   h += `<p class="sub" style="text-align:center">${preview ? '' : `更新於 ${stamp(data.at)}　`}若要換班，請直接聯絡團長。</p>`;
@@ -366,12 +381,12 @@ function viewTable() {
     const pill = (s, i) => `<button class="pill" data-act="useSub" data-date="${d}" data-id="${s.member.id}"><i class="${s.member.gender}">${i + 1}</i>${esc(s.member.name)}${s.member.backup ? ' <span class="sub">補</span>' : ''}${s.distance === 1 ? ' <span class="sub">連週</span>' : ''}</button>`;
     h += `<div class="card week ${d === next ? 'next' : ''}">
       <div class="week-head"><span class="cal"><i>${fromIso(d).getMonth() + 1} 月</i><b>${fromIso(d).getDate()}</b></span>
-      <div class="grow"><span class="sub">週六青崇${d === next ? '・下一場' : ''}</span>${state.events[d] ? `<br><span class="event">${esc(state.events[d])}</span>` : ''}${avg ? `<span class="sub">${state.events[d] ? '　' : '・'}總分 ${avg}</span>` : ''}</div>
+      <div class="grow"><span class="sub">週六青崇${d === next ? '・下一場' : ''}${(state.info[d] || {}).theme ? '・' + esc(state.info[d].theme) : ''}</span>${state.events[d] ? `<br><span class="event">${esc(state.events[d])}</span>` : ''}${avg ? `<span class="sub">${state.events[d] ? '　' : '・'}總分 ${avg}</span>` : ''}</div>
       <button class="mini ${state.locked[d] ? 'on' : ''}" data-act="lock" data-date="${d}">${state.locked[d] ? '已鎖定' : '鎖定'}</button></div>
       ${team.map(m => `<button class="member" data-act="edit" data-date="${d}" data-id="${m.id}">${avatar(m)}
         <span class="grow"><span class="name">${esc(m.name)}</span><br><span class="sub">${G[m.gender] || '性別未設定'}${m.group ? '・' + esc(m.group) : ''}・${lvl(m)} 分${m.backup ? '・補位' : ''}${isPinned(d, m.id) ? ' <span class="pin">指定</span>' : ''}</span></span><span class="go">換人</span></button>`).join('')}
       <button class="add" data-act="edit" data-date="${d}">＋ 加人</button>
-      <div class="chips">${exs.map(x => `<span class="chip ${state.members.some(m => m.name === x.name) ? 'mine' : ''}">${esc(x.role)}：${esc(x.name)}</span>`).join('')}<button class="mini" data-act="extras" data-date="${d}">${exs.length ? '其他服事' : '＋ 其他服事'}</button></div>
+      <div class="chips">${exs.map(x => `<span class="chip ${matchMember(x.name) ? 'mine' : ''}">${esc(x.role)}：${esc(x.name)}</span>`).join('')}<button class="mini" data-act="extras" data-date="${d}">${exs.length ? '其他服事' : '＋ 其他服事'}</button></div>
       ${warns.length && (state.generated || team.length) ? `<div class="warn">${warns.filter(w => state.generated || !/只有 1 人|沒有人|全部是/.test(w)).map(esc).join('；') || '排班時會自動補滿'}</div>` : ''}
       <div class="subs" ${state.generated ? '' : 'hidden'}><div class="sub" style="margin-bottom:8px">備用（依適合順序）</div>
       <div class="row wrap">${subs.slice(0, 3).map(pill).join('') || '<span class="sub">沒有其他人填這天可以</span>'}</div>
@@ -458,11 +473,16 @@ function viewData() {
       <button class="btn primary stack" id="confirm-import" data-act="doImport">匯入</button>`;
   }
   return h + `</div>
-  <div class="card"><h2>其他服事（講員、樂器…）</h2>
-    <p class="sub">同一天有其他服事的人，vocal 當天不會排他，前後一週也盡量避開。名字要和人員名單一樣才對得上。</p>
+  <div class="card"><h2>其他位置服事表（講員、樂手、後台…）</h2>
+    <p class="sub">貼上總服事表的網址（第一列日期、第一欄項目）。會匯入講員、樂手、音控等，以及聚會主題、團練時段、歌曲；沒有聚會的週會問你要不要從 vocal 拿掉。vocal 那列（助唱）不會讀。同一個人當天不排、前後週盡量避開；表上只寫名字（沒寫姓）也對得到。</p>
+    <input id="otherurl" type="url" inputmode="url" placeholder="https://docs.google.com/spreadsheets/d/…" value="${esc(state.otherUrl || '')}" autocomplete="off">
+    <button class="btn primary stack" data-act="loadOther">讀取其他位置服事表</button>
+    <details><summary>或手動貼上／一筆一筆加 ▾</summary>
+    <p class="sub">也可以一行一筆（4/3 講員 王牧師）或從試算表整塊貼上。</p>
     <textarea id="extratext" placeholder="可以從試算表整塊貼上（第一列：日期、講員、鼓、吉他…），或一行一筆：&#10;4/3 講員 王牧師&#10;4/3 鼓 小明、小華"></textarea>
     <button class="btn primary stack" data-act="importExtras">加入其他服事</button>
-    ${Object.keys(state.extra || {}).length ? `<button class="btn danger" data-act="clearExtras">清除全部其他服事（${Object.values(state.extra).reduce((a, l) => a + l.length, 0)} 筆）</button>` : ''}</div>
+    </details>
+    ${Object.keys(state.extra || {}).length ? `<button class="btn danger stack" data-act="clearExtras">清除全部其他服事（${Object.values(state.extra).reduce((a, l) => a + l.length, 0)} 筆）</button>` : ''}</div>
   <div class="card"><h2>補位的人怎麼排</h2>
     <div class="seg"><button data-act="backupOnce" data-v="1" class="${state.backupOnce ? 'on' : ''}">跟大家平均</button>
     <button data-act="backupOnce" data-v="" class="${state.backupOnce ? '' : 'on'}">缺人才用補位</button></div></div>
@@ -510,7 +530,7 @@ function applySeason(start, end) {
     if (d < start) state.history[d] = team;
     else if (dates.includes(d)) state.schedule[d] = team;
   });
-  [state.locked, state.pinned, state.events, state.extra].forEach(o => Object.keys(o).forEach(d => { if (!dates.includes(d)) delete o[d]; }));
+  [state.locked, state.pinned, state.events, state.extra, state.info].forEach(o => Object.keys(o).forEach(d => { if (!dates.includes(d)) delete o[d]; }));
   state.generated = state.generated && Object.values(state.schedule).some(t => t.length);
   Object.assign(state, { start, end, dates });
 }
@@ -589,7 +609,7 @@ function editSlot(date, oldId) {
 function openExtras(date) {
   const list = (state.extra || {})[date] || [];
   openSheet(`${md(date)}　其他服事`, `
-    ${list.map((x, i) => `<div class="member"><span class="grow"><span class="name">${esc(x.role)}：${esc(x.name)}</span>${state.members.some(m => m.name === x.name) ? '<br><span class="sub">在 vocal 名單內，這週不排他、前後週盡量避開</span>' : ''}</span><button class="mini" data-act="extraDel" data-date="${date}" data-i="${i}">刪除</button></div>`).join('') || '<p class="sub">這週還沒有其他服事</p>'}
+    ${list.map((x, i) => `<div class="member"><span class="grow"><span class="name">${esc(x.role)}：${esc(x.name)}</span>${matchMember(x.name) ? `<br><span class="sub">就是 vocal 名單的 ${esc(matchMember(x.name).name)}，這週不排他、前後週盡量避開</span>` : ''}</span><button class="mini" data-act="extraDel" data-date="${date}" data-i="${i}">刪除</button></div>`).join('') || '<p class="sub">這週還沒有其他服事</p>'}
     <label>服事項目</label><input id="xrole" list="roles" placeholder="講員、鼓、吉他、司琴…" autocomplete="off">
     <datalist id="roles">${[...new Set(Object.values(state.extra || {}).flat().map(x => x.role).concat(['講員', '司琴', '鼓', '吉他', '貝斯', '主領', '司儀', '音控']))].map(r => `<option value="${esc(r)}">`).join('')}</datalist>
     <label>姓名</label><input id="xname" list="xnames" autocomplete="off">
@@ -731,6 +751,28 @@ const actions = {
     const base = location.hostname.endsWith('github.io') ? location.origin + location.pathname : 'https://rainy-xhy.github.io/worship-roster/';
     copy(`青崇 vocal 服事表（團員版，不用登入）：\n${base}?v=${id}\n用 Safari 打開後，點下面的分享鈕 →「加入主畫面」，之後就像 App 一樣打開。`);
   },
+  ics() {
+    const data = isLeader() ? null : (leaderReal() ? buildPub() : pub), me = localStorage.getItem(ME_KEY) || '';
+    const d2 = data || (pub || buildPub());
+    const lead = Number(localStorage.getItem('worship-lead') || 2);
+    const pad = n => String(n).padStart(2, '0');
+    const out = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//青崇敬拜團//服事表//ZH', 'CALSCALE:GREGORIAN'];
+    d2.weeks.forEach(w => {
+      const rs = (w.t.includes(me) ? ['vocal'] : []).concat(w.x.filter(y => sameName(y[1], me)).map(y => y[0]));
+      if (!rs.length) return;
+      const day = w.d.replace(/-/g, ''), start = w.pr && /^\d{1,2}:\d{2}/.test(w.pr) ? w.pr.match(/^(\d{1,2}):(\d{2})/) : null;
+      const sh = start ? pad(start[1]) + start[2] : '1630';
+      const team = w.t.filter(n => n !== me).join('、');
+      out.push('BEGIN:VEVENT', `UID:${day}-${encodeURIComponent(me)}@worship-roster`, `DTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d+/g, '')}`,
+        `DTSTART:${day}T${sh}00`, `DTEND:${day}T180000`, `SUMMARY:青崇服事（${rs.join('、')}）`, 'LOCATION:新竹靈糧堂 二館B2會堂',
+        `DESCRIPTION:${(team ? '同工：' + team : '').replace(/,/g, '，')}`, 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:青崇服事提醒', `TRIGGER:-P${lead}DT0H0M0S`, 'END:VALARM', 'END:VEVENT');
+    });
+    out.push('END:VCALENDAR');
+    if (out.length <= 5) return alert('本季目前沒有排到你，沒有東西可以加。');
+    const file = new File([out.join('\r\n')], '青崇服事.ics', { type: 'text/calendar' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(file); a.download = '青崇服事.ics'; a.click();
+  },
   asMember() { sessionStorage.setItem('as-member', '1'); render(); window.scrollTo(0, 0); },
   backLeader() { sessionStorage.removeItem('as-member'); render(); },
   async leaderLogin() {
@@ -757,39 +799,44 @@ const actions = {
   },
   async loadSheet() {
     const url = $('#sheeturl').value.trim();
-    const m = url.match(/\/d\/([\w-]+)/);
-    if (!m) return alert('網址不對，請貼上 Google 試算表的網址（docs.google.com/spreadsheets/d/…）');
-    const gid = (url.match(/[#&?]gid=(\d+)/) || [])[1];
     state.sheetUrl = url; save();
-    // 先用 fetch；被擋的話改用 script 標籤（JSONP）再試一次
-    const base = `https://docs.google.com/spreadsheets/d/${m[1]}/gviz/tq?${gid ? 'gid=' + gid + '&' : ''}`;
-    let why = '';
-    try {
-      const r = await fetch(base + 'tqx=out:csv');
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const text = await r.text();
-      if (/^\s*<(!doctype|html)/i.test(text)) throw new Error('需要登入');
-      return loadTable(text, '試算表');
-    } catch (e) { why = String(e.message || e); }
-    try {
-      const data = await new Promise((ok, no) => {
-        const cb = '__gv' + Date.now(), tag = document.createElement('script');
-        const done = () => { delete window[cb]; tag.remove(); };
-        window[cb] = d => { done(); ok(d); };
-        tag.onerror = () => { done(); no(new Error('載入失敗')); };
-        setTimeout(() => { if (window[cb]) { done(); no(new Error('逾時')); } }, 10000);
-        tag.src = base + `tqx=out:json;responseHandler:${cb}`;
-        document.head.append(tag);
-      });
-      if (data.status !== 'ok') throw new Error((data.errors && data.errors[0] && data.errors[0].detailed_message) || '沒有權限');
-      const cell = c => (c ? (c.f != null ? c.f : c.v != null ? c.v : '') : '');
-      const esc2 = v => '"' + String(v).replace(/"/g, '""') + '"';
-      const lines = [data.table.cols.map(c => esc2(c.label || c.id)).join(',')]
-        .concat(data.table.rows.map(r => data.table.cols.map((_, i) => esc2(cell(r.c[i]))).join(',')));
-      return loadTable(lines.join('\n'), '試算表');
-    } catch (e) {
-      alert(`讀不到這份試算表（${why}／${e.message}）。\n請確認試算表「共用」是「知道連結的任何人」可檢視；或改用上面「檔案／貼上」：試算表選單 檔案 → 下載 → CSV。`);
+    try { loadTable(await fetchSheet(url), '試算表'); }
+    catch (e) { alert(e.message); }
+  },
+  async loadOther() {
+    const url = $('#otherurl').value.trim();
+    state.otherUrl = url; save();
+    let text;
+    try { text = await fetchSheet(url); } catch (e) { return alert(e.message); }
+    const r = Importer.parseWeekSheet(Importer.parseTable(text), state.start);
+    if (!r) return alert('認不出這份表。第一列要是日期（例如 1月2日），第一欄是項目（講員、KB1、音控…）。');
+    otherPlan = r;
+    const closed = r.dates.filter(d => r.weeks[d].noService && state.dates.includes(d));
+    const hits = new Map();
+    r.entries.forEach(x => { const m = matchMember(x.name); if (m) (hits.get(m.name) || hits.set(m.name, []).get(m.name)).push(`${md(x.date)} ${x.role}`); });
+    const vague = [...new Set(r.entries.map(x => x.name))].filter(n => !matchMember(n) && n.length >= 2 && state.members.filter(m => m.name.endsWith(n)).length > 1);
+    openSheet('其他位置服事表', `
+      <p class="sub">讀到 ${r.dates.length} 週、${r.entries.length} 筆服事，項目：${esc(r.roles.join('、'))}。助唱（vocal）不匯入，由這裡排。</p>
+      ${closed.length ? `<div class="warn">${closed.map(md).join('、')} 這表上沒有聚會時間（${esc(closed.map(d => r.weeks[d].theme).filter(Boolean).join('、') || '休息')}）。匯入時會從 vocal 本季拿掉這幾週。</div>` : ''}
+      <p class="sub"><b>和 vocal 名單同一個人（會避開撞班）：</b><br>${hits.size ? [...hits].map(([n, l]) => `${esc(n)}：${esc(l.join('、'))}`).join('<br>') : '沒有'}</p>
+      ${vague.length ? `<div class="warn">這些名字對到不只一位 vocal，沒辦法判斷是誰：${esc(vague.join('、'))}。要避開撞班，請把表上改成全名。</div>` : ''}
+      <button class="btn primary stack" data-act="doOther">匯入（取代之前匯入的其他服事）</button>`);
+  },
+  doOther() {
+    const r = otherPlan; if (!r) return;
+    const closed = r.dates.filter(d => r.weeks[d].noService && state.dates.includes(d));
+    if (closed.length) {
+      state.dates = state.dates.filter(d => !closed.includes(d));
+      ['schedule', 'locked', 'pinned', 'events'].forEach(k => closed.forEach(d => delete state[k][d]));
     }
+    state.extra = {}; state.info = {};
+    r.entries.filter(x => state.dates.includes(x.date)).forEach(x => (state.extra[x.date] ||= []).push({ role: x.role, name: x.name }));
+    state.dates.forEach(d => {
+      const w = r.weeks[d];
+      if (w && (w.theme || w.practice || w.songs.length)) state.info[d] = { theme: w.theme || '', practice: w.practice || '', songs: w.songs };
+    });
+    otherPlan = null; save(); render(); closeSheet();
+    toast(state.generated ? '已匯入。建議重新排班，已排好的班會顯示撞班警告' : '已匯入其他位置服事');
   },
   importExtras() {
     const { entries, unknown } = Importer.parseExtras($('#extratext').value, state.dates);
@@ -800,13 +847,13 @@ const actions = {
       if (!list.some(y => y.role === x.role && y.name === x.name)) list.push({ role: x.role, name: x.name });
     });
     save(); render();
-    const hit = entries.filter(x => state.members.some(m => m.name === x.name));
+    const hit = entries.filter(x => matchMember(x.name));
     openSheet(`加入 ${entries.length} 筆其他服事`, `<p class="sub">其中 ${hit.length} 筆和 vocal 名單的人同名，排班會避開：${esc([...new Set(hit.map(x => x.name))].join('、') || '無')}</p>
       ${unknown.length ? `<div class="warn">這些沒讀懂或不在本季：${esc(unknown.join('、'))}</div>` : ''}
       <p class="sub">${state.generated ? '已經排好的班不會自動改，要到「服事表」重新排班（鎖定的週不變）；紅色警告會先提醒衝突。' : ''}</p>
       <button class="btn primary stack" data-act="goTable">去服事表</button>`);
   },
-  clearExtras() { if (confirm('清除全部其他服事？')) { state.extra = {}; save(); render(); } },
+  clearExtras() { if (confirm('清除全部其他服事（含主題、團練時段、歌曲）？')) { state.extra = {}; state.info = {}; save(); render(); } },
   extras({ date }) { openExtras(date); },
   extraAdd({ date }) {
     const role = $('#xrole').value.trim(), name = $('#xname').value.trim();
@@ -997,7 +1044,7 @@ const actions = {
   removeDate({ date }) {
     if (!confirm(`刪除 ${md(date)} 這一週？`)) return;
     state.dates = state.dates.filter(d => d !== date);
-    ['schedule', 'locked', 'pinned', 'events'].forEach(k => delete state[k][date]);
+    ['schedule', 'locked', 'pinned', 'events', 'extra', 'info'].forEach(k => delete (state[k] || {})[date]);
     save(); render();
   },
   copyDates: () => copy(state.dates.map(md).join('\n')),
@@ -1017,7 +1064,7 @@ const actions = {
     const skipped = found.length ? state.dates.filter(d => !found.includes(d)) : [];
     if (skipped.length && confirm(`${skipped.map(md).join('、')} 表單裡沒有這幾天（可能沒有青崇）。要從本季拿掉嗎？\n\n按「確定」拿掉，按「取消」保留（保留的話，標「可以隨意安排」的人會被排到那幾天）。`)) {
       state.dates = state.dates.filter(d => found.includes(d));
-      ['schedule', 'locked', 'pinned', 'events', 'extra'].forEach(k => skipped.forEach(d => { delete state[k][d]; }));
+      ['schedule', 'locked', 'pinned', 'events', 'extra', 'info'].forEach(k => skipped.forEach(d => { delete (state[k] || {})[d]; }));
     }
     const { people, problems, noGender } = Importer.readResponses(importRows, cols, state.dates);
     const existing = people.filter(p => state.members.some(m => m.name === p.name));
@@ -1061,6 +1108,40 @@ const actions = {
     state = defaultState(); save(); render();
   }
 };
+
+// 讀 Google 試算表（先 fetch，被擋就用 script 標籤），回傳 CSV 文字
+async function fetchSheet(url) {
+  const m = url.match(/\/d\/([\w-]+)/);
+  if (!m) throw new Error('網址不對，請貼上 Google 試算表的網址（docs.google.com/spreadsheets/d/…）');
+  const gid = (url.match(/[#&?]gid=(\d+)/) || [])[1];
+  const base = `https://docs.google.com/spreadsheets/d/${m[1]}/gviz/tq?${gid ? 'gid=' + gid + '&' : ''}`;
+  let why = '';
+  try {
+    const r = await fetch(base + 'tqx=out:csv');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const text = await r.text();
+    if (/^\s*<(!doctype|html)/i.test(text)) throw new Error('需要登入');
+    return text;
+  } catch (e) { why = String(e.message || e); }
+  try {
+    const data = await new Promise((ok, no) => {
+      const cb = '__gv' + Date.now(), tag = document.createElement('script');
+      const done = () => { delete window[cb]; tag.remove(); };
+      window[cb] = d => { done(); ok(d); };
+      tag.onerror = () => { done(); no(new Error('載入失敗')); };
+      setTimeout(() => { if (window[cb]) { done(); no(new Error('逾時')); } }, 10000);
+      tag.src = base + `tqx=out:json;responseHandler:${cb}`;
+      document.head.append(tag);
+    });
+    if (data.status !== 'ok') throw new Error((data.errors && data.errors[0] && data.errors[0].detailed_message) || '沒有權限');
+    const cell = c => (c ? (c.f != null ? c.f : c.v != null ? c.v : '') : '');
+    const q = v => '"' + String(v).replace(/"/g, '""') + '"';
+    return [data.table.cols.map(c => q(c.label || '')).join(',')]
+      .concat(data.table.rows.map(r => data.table.cols.map((_, i) => q(cell(r.c[i]))).join(','))).join('\n');
+  } catch (e) {
+    throw new Error(`讀不到這份試算表（${why}／${e.message}）。\n請確認試算表「共用」是「知道連結的任何人」可檢視；或改用下載 CSV／貼上內容。`);
+  }
+}
 
 async function finishConnect() {
   try {
@@ -1108,6 +1189,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', async e => {
   const t = e.target;
   if (t.id === 'me') { localStorage.setItem(ME_KEY, t.value); render(); }
+  if (t.id === 'lead') localStorage.setItem('worship-lead', t.value);
   if (t.id === 'csv' && t.files[0]) loadTable(decode(await t.files[0].arrayBuffer()), t.files[0].name);
   if (t.id === 'restore' && t.files[0]) {
     try {

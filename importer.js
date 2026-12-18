@@ -143,6 +143,53 @@
     return { entries, unknown: [...new Set(unknown)] };
   }
 
+  // 「其他位置」服事表：第一列是日期（1月2日…），第一欄是項目（聚會主題、講員、KB1、音控、歌曲1…）
+  // 項目欄留白代表接續上一個項目（例如助唱有好幾列）。skip：不要匯入的項目（vocal 自己排）
+  function parseWeekSheet(rows, seasonStart, skip = ['助唱']) {
+    const head = rows.findIndex(r => /DATE|日期|項目/i.test(r[0] || '') && r.slice(1).some(c => /\d+\s*月\s*\d+/.test(c)));
+    if (head < 0) return null;
+    const year = Number(seasonStart.slice(0, 4));
+    const dates = rows[head].map((c, i) => {
+      const m = i && c.match(/(\d{1,2})\s*月\s*(\d{1,2})|(\d{1,2})\/(\d{1,2})/);
+      if (!m) return null;
+      const mo = Number(m[1] || m[3]), da = Number(m[2] || m[4]);
+      let d = `${year}-${String(mo).padStart(2, '0')}-${String(da).padStart(2, '0')}`;
+      if (d < seasonStart) d = `${year + 1}-${d.slice(5)}`;
+      return d;
+    });
+    const weeks = {}, entries = [], roles = [];
+    dates.forEach(d => { if (d) weeks[d] = { songs: [] }; });
+    const none = /^(none|n\/a|na|無|沒有|-|—|待定|tbd)$/i;
+    let carry = '', lastSong = null;
+    rows.slice(head + 1).forEach(r => {
+      if (!r.some(c => c.trim())) { carry = ''; return; }
+      const label = (r[0] || '').trim() || carry;
+      carry = label;
+      dates.forEach((d, i) => {
+        if (!d) return;
+        const cell = (r[i] || '').trim();
+        const w = weeks[d];
+        if (/聚會主題/.test(label)) { if (cell) w.theme = cell; return; }
+        if (/團練時段/.test(label)) { if (cell) w.practice = cell; return; }
+        if (/聚會時間/.test(label)) { if (cell) w.time = cell; return; }
+        if (/^連結$/.test(label)) { if (cell && w.songs.length) w.songs[w.songs.length - 1][1] = cell; return; }
+        if (/歌曲\d*|回應詩歌|公告歌曲|開歌/.test(label)) {
+          if (cell) w.songs.push([/歌曲\d/.test(label) ? cell : `${label.replace(/審歌$/, '')}：${cell}`, '']);
+          return;
+        }
+        if (/總彩排|地點|服事提醒/.test(label) || skip.includes(label)) return;
+        if (none.test(cell)) return;
+        cell.split(/[\/／、,，]/).map(x => x.trim()).filter(x => x && !none.test(x)).forEach(name => {
+          entries.push({ date: d, role: label, name });
+          if (!roles.includes(label)) roles.push(label);
+        });
+      });
+    });
+    const hasTime = rows.some(r => /聚會時間/.test(r[0] || ''));
+    Object.values(weeks).forEach(w => { w.noService = hasTime && !w.time; });
+    return { weeks, entries, roles, dates: dates.filter(Boolean) };
+  }
+
   // 解析團員從填寫頁傳回的訊息；可以一次貼很多則（含 LINE 的時間與暱稱）
   function parseReplies(text) {
     const people = new Map();
@@ -162,7 +209,7 @@
     return [...people.values()];
   }
 
-  const api = { parseExtras, parseWant, findDates, parseReplies, parseTable, guessColumns, parseGender, parseBackup, parseDates, readResponses };
+  const api = { parseWeekSheet, parseExtras, parseWant, findDates, parseReplies, parseTable, guessColumns, parseGender, parseBackup, parseDates, readResponses };
   if (typeof module !== 'undefined') module.exports = api;
   else root.Importer = api;
 })(this);

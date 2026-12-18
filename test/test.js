@@ -200,4 +200,16 @@ for (let seed = 1; seed <= 5; seed++) {
   assert.deepStrictEqual(I.parseWant('1次, 2次'), { min: 1, max: 2 });
   assert.strictEqual(I.parseWant('都可以'), null);
 }
+// 其他位置服事表（轉置格式、虛構內容）
+{
+  const csv = 'DATE/項目,1月2日,1月9日,1月30日\n聚會主題,路加1,路加2,營會\n團練時段,13:30,13:30,暫停\n聚會時間,16:30-18:00,16:30-18:00,\n講員,甲牧師,乙牧師,\n助唱,小明,小華,\n,小美,,\nKB1,阿強,N/A,\n後台副總招,阿明/阿華,NONE,\n歌曲1,愛,恩典,\n連結,http://a,,\n回應詩歌,,,\n';
+  const r = I.parseWeekSheet(I.parseTable(csv), '2027-01-01');
+  assert.deepStrictEqual(r.dates, ['2027-01-02', '2027-01-09', '2027-01-30']);
+  assert.strictEqual(r.weeks['2027-01-30'].noService, true);
+  assert.strictEqual(r.weeks['2027-01-02'].theme, '路加1');
+  assert.deepStrictEqual(r.weeks['2027-01-02'].songs, [['愛', 'http://a']]);
+  assert.deepStrictEqual(r.roles, ['講員', 'KB1', '後台副總招']);
+  assert(!r.entries.some(e => ['小明', '小華', '小美', 'N', 'A', 'NONE'].includes(e.name)), '助唱或空值被匯入');
+  assert.strictEqual(r.entries.filter(e => e.role === '後台副總招').length, 2);
+}
 console.log('全部通過');
