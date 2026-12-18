@@ -1,5 +1,5 @@
 const KEY = 'worship-roster-v1';
-const BUILD = 32;   // 每次發新版和 version.json、sw.js 一起加 1
+const BUILD = 33;   // 每次發新版和 version.json、sw.js 一起加 1
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const G = { M: '男', F: '女' };
@@ -376,7 +376,6 @@ function viewMember() {
   const me0 = ident ? ident.name : '';
   const data = preview ? buildPub() : pub;
   let h = head('服事表', data && data.weeks.length ? `${data.start.slice(0, 4)} 年 ${md(data.weeks[0].d)} – ${md(data.weeks[data.weeks.length - 1].d)}` : '團員版');
-  if (!inTab) h += `<p class="sub" style="margin:0 4px 10px">登入：<b>${esc(me0)}</b>${ident.group ? '（' + esc(ident.group) + '）' : ''}　<button class="mini" data-act="logout">不是我／登出</button></p>`;
   if (inTab) h += `<div class="ok">預覽：這是團員看到的樣子（用你目前的資料即時顯示，按「發布給團員」團員才會看到）</div>`;
   else if (preview) h += `<div class="ok">預覽中：這是團員看到的樣子 <button class="mini" data-act="backLeader">回到團長版</button></div>`;
   if (!data) return h + `<div class="card sub">${pubState === 'offline' ? '讀不到服事表，請確認網路後重新開啟。' : pubState === 'empty' ? '團長還沒有發布服事表，請稍後再看。' : '讀取中…'}</div>` + '';
