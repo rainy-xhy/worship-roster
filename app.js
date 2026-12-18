@@ -1,5 +1,5 @@
 const KEY = 'worship-roster-v1';
-const BUILD = 30;   // 每次發新版和 version.json、sw.js 一起加 1
+const BUILD = 31;   // 每次發新版和 version.json、sw.js 一起加 1
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const G = { M: '男', F: '女' };
@@ -1434,10 +1434,29 @@ const actions = {
     a.href = URL.createObjectURL(file); a.download = name; a.click();
   },
   reset() {
-    if (!confirm('清除全部人員、服事表和歷史紀錄？無法復原。')) return;
-    state = defaultState(); save(); render();
+    if (!isAdmin()) return toast('只有管理員能清除全部資料');
+    wipeBacked = false;
+    openSheet('清除全部資料', `<p class="sub">這會清掉所有人員、服事表和歷史紀錄；雲端同步開著的話，雲端上的目前資料也會被換成空白（雲端硬碟裡每天的備份檔還在）。</p>
+      <p><b>① 先下載備份檔到這支裝置</b></p>
+      <button class="btn stack" id="wipeBk" data-act="wipeBackup">下載備份檔</button>
+      <p style="margin-top:14px"><b>② 輸入「清除」兩個字確認</b></p>
+      <input id="wipeTxt" autocomplete="off" placeholder="清除">
+      <button class="btn danger stack" data-act="wipeGo">清除全部資料</button>`);
+  },
+  async wipeBackup() {
+    const name = `服事表備份-${iso(new Date())}-清除前.json`;
+    const blob = new Blob([JSON.stringify(state)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    wipeBacked = true;
+    const b = $('#wipeBk'); if (b) b.textContent = '已下載「' + name + '」（請確認檔案真的存在）';
+  },
+  wipeGo() {
+    if (!wipeBacked) return alert('還沒下載備份檔，不能清除。請先按「① 下載備份檔」。');
+    if (($('#wipeTxt').value || '').trim() !== '清除') return alert('請在欄位輸入「清除」兩個字。');
+    closeSheet(); state = defaultState(); save(); render(); toast('已清除');
   }
 };
+let wipeBacked = false;
 
 // 讀 Google 試算表（先 fetch，被擋就用 script 標籤），回傳 CSV 文字
 async function fetchSheet(url) {
