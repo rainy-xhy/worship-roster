@@ -182,3 +182,5 @@ header .leg{animation:none}
 .links span{color:var(--sub);font-size:20px}
 .about .when{margin:0 0 14px;color:var(--ink);font-size:14px;text-align:left;display:inline-grid}
 .about .when dt{color:var(--sub)}
+.week.mine{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft),var(--shadow)}
+.week.past{opacity:.55}

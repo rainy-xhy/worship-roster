@@ -98,7 +98,7 @@ function applyCloud(j) {
   state.updatedAt = j.updatedAt;
   localStorage.setItem(KEY, JSON.stringify(state));
   sync.base = j.updatedAt; sync.last = Date.now(); sync.error = ''; saveSync();
-  pendingCloud = null; closeSheet(); if (!state.members.length) tab = 'data'; render();
+  pendingCloud = null; closeSheet(); tab = state.members.length ? 'table' : 'data'; render();
 }
 function askConflict(j) {
   pendingCloud = j;
@@ -135,7 +135,16 @@ var NAME = '青崇服事表資料.json';
 function out(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 function file() { var it = DriveApp.getFilesByName(NAME); return it.hasNext() ? it.next() : DriveApp.createFile(NAME, '', 'application/json'); }
 function readAll() { var t = file().getBlob().getDataAsString(); return t ? JSON.parse(t) : null; }
-function doGet() { return out({ ok: true, name: '青崇服事表同步' }); }
+var PUB = '青崇服事表公開.json';
+function pubFile() { var it = DriveApp.getFilesByName(PUB); return it.hasNext() ? it.next() : DriveApp.createFile(PUB, '', 'application/json'); }
+// 不用登入：只回傳團長按「發布給團員」的服事表（姓名與日期），沒有任何個人資料
+function doGet(e) {
+  var t = pubFile().getBlob().getDataAsString();
+  var o = '{"ok":true,"pub":' + (t || 'null') + '}';
+  var cb = e && e.parameter && e.parameter.callback;
+  if (cb && /^[\\w.]+$/.test(cb)) return ContentService.createTextOutput(cb + '(' + o + ')').setMimeType(ContentService.MimeType.JAVASCRIPT);
+  return ContentService.createTextOutput(o).setMimeType(ContentService.MimeType.JSON);
+}
 function doPost(e) {
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
@@ -145,6 +154,7 @@ function doPost(e) {
     var cur = readAll();
     if (b.op === 'ping') return out({ ok: true, has: !!cur });
     if (b.op === 'get') return out({ ok: true, updatedAt: cur ? cur.updatedAt : 0, data: cur ? cur.data : null });
+    if (b.op === 'publish') { pubFile().setContent(JSON.stringify(b.pub)); return out({ ok: true }); }
     if (b.op === 'put') {
       if (cur && !b.force && cur.updatedAt > (b.baseAt || 0) && cur.updatedAt !== b.updatedAt) return out({ conflict: true, updatedAt: cur.updatedAt, data: cur.data });
       var text = JSON.stringify({ updatedAt: b.updatedAt, data: b.data });
@@ -203,7 +213,104 @@ const ICONS = {
   data: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/>'
 };
 
+// ===== 團員（不用登入、只能看）與團長（登入後可編輯）=====
+const VIEW_KEY = 'worship-view-id', PUB_KEY = 'worship-pub', ME_KEY = 'worship-me', LEADER_KEY = 'worship-leader';
+{
+  const v = new URLSearchParams(location.search).get('v');
+  if (v && /^[\w-]+$/.test(v)) localStorage.setItem(VIEW_KEY, v);
+}
+const viewId = () => localStorage.getItem(VIEW_KEY);
+const leaderReal = () => syncOn() || state.members.length > 0 || localStorage.getItem(LEADER_KEY) === '1';
+const isLeader = () => leaderReal() && !sessionStorage.getItem('as-member');
+let pub = null;
+try { pub = JSON.parse(localStorage.getItem(PUB_KEY)); } catch (e) { /* 沒有快取 */ }
+let pubState = '';
+
+// 團長按「發布給團員」時，把這些放上去：只有日期、服事的人、備用、其他服事（沒有性別、評分、注意事項等）
+function buildPub() {
+  const ex = state.extra || {};
+  return {
+    at: Date.now(), start: state.start, end: state.end,
+    weeks: state.dates.map(d => ({
+      d, e: state.events[d] || '',
+      t: (state.schedule[d] || []).map(member).filter(Boolean).map(m => m.name),
+      s: state.generated ? subsFor(d).slice(0, 3).map(x => x.member.name) : [],
+      x: (ex[d] || []).map(y => [y.role, y.name])
+    }))
+  };
+}
+async function loadPub() {
+  const id = viewId();
+  if (!id || isLeader()) return;
+  const url = `https://script.google.com/macros/s/${id}/exec`;
+  let j = null;
+  try { j = await (await fetch(url)).json(); }
+  catch (e) {
+    try {
+      j = await new Promise((ok, no) => {
+        const cb = '__pub' + Date.now(), tag = document.createElement('script');
+        const done = () => { delete window[cb]; tag.remove(); };
+        window[cb] = d => { done(); ok(d); };
+        tag.onerror = () => { done(); no(new Error('x')); };
+        setTimeout(() => { if (window[cb]) { done(); no(new Error('t')); } }, 10000);
+        tag.src = url + '?callback=' + cb; document.head.append(tag);
+      });
+    } catch (e2) { pubState = 'offline'; render(); return; }
+  }
+  pubState = j && j.pub ? 'ok' : 'empty';
+  if (j && j.pub) { pub = j.pub; localStorage.setItem(PUB_KEY, JSON.stringify(pub)); }
+  render();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadPub(); });
+
+const leaderLoginHtml = () => `<details><summary>團長登入</summary>
+  <p class="sub">團長私訊給你的「設定碼」整段貼上。團員不用登入。</p>
+  <textarea id="logincode" placeholder="貼上設定碼"></textarea>
+  <button class="btn primary stack" data-act="leaderLogin">登入</button>
+  <button class="btn stack" data-act="leaderNew">我是團長，第一次使用（還沒有雲端）</button></details>`;
+
+function viewLanding() {
+  return head('vocal 服事表', '新竹靈糧堂 青崇敬拜團') + `<div class="card"><h2>團員</h2>
+    <p class="sub">請用團長傳給你的「團員連結」打開，不用登入就能看服事表。</p></div>
+    <div class="card">${leaderLoginHtml()}</div>`;
+}
+
+function viewMember() {
+  const preview = leaderReal();
+  const data = preview ? buildPub() : pub;
+  let h = head('vocal 服事表', data && data.weeks.length ? `${data.start.slice(0, 4)} 年 ${md(data.weeks[0].d)} – ${md(data.weeks[data.weeks.length - 1].d)}` : '團員版');
+  if (preview) h += `<div class="ok">預覽中：這是團員看到的樣子 <button class="mini" data-act="backLeader">回到團長版</button></div>`;
+  if (!data) return h + `<div class="card sub">${pubState === 'offline' ? '讀不到服事表，請確認網路後重新開啟。' : pubState === 'empty' ? '團長還沒有發布服事表，請稍後再看。' : '讀取中…'}</div>` + (preview ? '' : `<div class="card">${leaderLoginHtml()}</div>`);
+  const names = [...new Set(data.weeks.flatMap(w => w.t.concat(w.s)))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+  const me = localStorage.getItem(ME_KEY) || '';
+  const today = iso(new Date());
+  const mine = data.weeks.filter(w => w.t.includes(me));
+  const nextMine = mine.find(w => w.d >= today);
+  const next = data.weeks.find(w => w.d >= today);
+  h += `<div class="card"><label style="margin-top:0">我是</label>
+    <select id="me"><option value="">（選你的名字，會標出你的服事）</option>${names.map(n => `<option ${n === me ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
+    ${me ? (nextMine ? `<div class="ok" style="margin-top:12px">你的下一次服事：<b>${md(nextMine.d)}（六）</b>・和 ${esc(nextMine.t.filter(n => n !== me).join('、') || '—')}</div>`
+      : `<div class="warn" style="margin-top:12px">本季接下來沒有排到你${mine.length ? '' : '（本季目前沒有）'}。</div>`) : ''}</div>`;
+  data.weeks.forEach(w => {
+    const isMine = w.t.includes(me), past = w.d < today;
+    h += `<div class="card week ${w.d === (next || {}).d ? 'next' : ''} ${isMine ? 'mine' : ''} ${past ? 'past' : ''}">
+      <div class="week-head"><span class="cal"><i>${fromIso(w.d).getMonth() + 1} 月</i><b>${fromIso(w.d).getDate()}</b></span>
+      <div class="grow"><span class="sub">週六青崇${w.d === (next || {}).d ? '・下一場' : ''}${isMine ? '・你服事' : ''}</span>${w.e ? `<br><span class="event">${esc(w.e)}</span>` : ''}</div></div>
+      ${w.t.length ? w.t.map(n => `<div class="member"><span class="avatar ${n === me ? 'F' : ''}">${esc([...n].slice(-1)[0])}</span><span class="grow"><span class="name">${esc(n)}</span></span></div>`).join('') : '<p class="sub">還沒有安排</p>'}
+      ${w.x.length ? `<div class="chips">${w.x.map(([r, n]) => `<span class="chip">${esc(r)}：${esc(n)}</span>`).join('')}</div>` : ''}
+      ${w.s.length ? `<p class="sub" style="margin:8px 0 0">備用：${esc(w.s.join('、'))}</p>` : ''}</div>`;
+  });
+  h += `<p class="sub" style="text-align:center">${preview ? '' : `更新於 ${stamp(data.at)}　`}若要換班，請直接聯絡團長。</p>`;
+  return h + (preview ? '' : `<div class="card">${leaderLoginHtml()}</div>`);
+}
+
 function render() {
+  if (!isLeader()) {
+    $('#nav').innerHTML = '';
+    $('#main').className = '';
+    $('#main').innerHTML = (viewId() || leaderReal() ? viewMember() : viewLanding()) + FOOTER;
+    return;
+  }
   $('#nav').innerHTML = [['table', '服事表'], ['people', '人員'], ['data', '設定']]
     .map(([k, t]) => `<button data-act="tab" data-v="${k}" class="${tab === k ? 'on' : ''}"><svg viewBox="0 0 24 24">${ICONS[k]}</svg>${t}</button>`).join('');
   $('#main').className = animate ? 'enter' : '';
@@ -230,6 +337,12 @@ function viewTable() {
     <button class="btn stack" data-act="preset">提前設定服事表</button>
     <div class="sub stack">指定的人排班時一定保留；鎖定的週次整週不變。點人名可換人。</div></div>`;
 
+  h += syncOn() ? `<div class="card"><h2 style="margin-bottom:4px">團員看到的服事表</h2>
+    <p class="sub">${sync.pubAt ? `上次發布 ${stamp(sync.pubAtTime)}${(state.updatedAt || 0) > sync.pubAt ? '，<b>之後有改動還沒發布</b>' : '，已是最新'}` : '還沒發布過，團員目前看不到。'}</p>
+    <button class="btn primary" data-act="publish">發布給團員</button>
+    <button class="btn stack" data-act="memberLink">複製團員連結（貼到團員群組）</button>
+    <button class="btn stack" data-act="asMember">預覽團員看到的畫面</button></div>`
+    : `<div class="card"><p class="sub">想讓團員用手機看服事表：到「設定」開啟雲端同步，就能「發布給團員」。團員不用登入。</p></div>`;
   const count = Scheduler.countServices(state.schedule, state.dates);
   const max = Math.max(1, ...Object.values(count));
   const zero = state.members.filter(m => !count[m.id] && !m.pass);
@@ -363,27 +476,13 @@ function viewData() {
 
 const syncCodeText = () => btoa(unescape(encodeURIComponent(JSON.stringify({ u: sync.url, t: sync.token }))));
 const standalone = () => navigator.standalone || matchMedia('(display-mode: standalone)').matches;
-// 打開「邀請連結」時自動連線。在瀏覽器裡先保留連結，這樣「加到主畫面」的圖示第一次打開也會自動連線
-async function joinFromLink() {
-  const m = location.hash.match(/^#join=(.+)/);
-  if (!m) return;
-  const clear = () => history.replaceState(null, '', location.pathname + location.search);
-  if (syncOn()) { if (standalone()) clear(); return; }
-  let c;
-  try { c = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1]))))); if (!c.u || !c.t) throw 0; } catch (e) { clear(); return alert('邀請連結不完整，請向負責人重新索取'); }
-  if (!confirm('要連線到青崇服事表的雲端資料嗎？連線後這支手機的改動會和其他負責人共用。')) return clear();
-  sync = { url: c.u, token: c.t, base: 0 }; saveSync();
-  if (standalone()) clear();
-  await finishConnect();
-}
-
 function syncCard() {
   if (syncOn()) return `<div class="card"><h2>雲端同步</h2>
     <p class="sub" id="syncstat"></p>
     <p class="sub">所有改動會自動存到你 Google 雲端硬碟的「青崇服事表資料.json」，每天另存一份備份。換手機、或讓其他負責人一起用，都用同一份。</p>
     <button class="btn primary" data-act="syncNow">立即同步</button>
-    <button class="btn green stack" data-act="syncInvite">複製「邀請連結」傳給其他負責人（點開就自動連線）</button>
-    <button class="btn stack" data-act="syncCode">改複製「設定碼」（手動貼上用）</button>
+    <button class="btn stack" data-act="syncCode">複製「設定碼」（私訊給其他團長，貼上登入用）</button>
+    <button class="btn stack" data-act="syncScriptUpdate">更新同步程式（有新功能時才需要）</button>
     <button class="btn danger stack" data-act="syncOff">關閉同步（雲端資料保留）</button></div>`;
   return `<div class="card"><h2>雲端同步（建議開啟）</h2>
     <p class="sub">資料現在只存在這支手機。開啟後，所有改動會自動存進你自己的 Google 雲端硬碟；換手機或多人共用都不用重打。更新程式版本也不會動到資料。</p>
@@ -617,10 +716,34 @@ const actions = {
     await finishConnect();
   },
   syncNow() { syncStart(); toast('同步中…'); },
-  syncInvite() {
-    const base = location.hostname.endsWith('github.io') ? location.href.split('#')[0] : 'https://rainy-xhy.github.io/worship-roster/';
-    copy(`平安！用這個連結打開青崇 vocal 服事表，會自動連上雲端資料（連結等於鑰匙，請不要轉貼到大群組）：\n${base}#join=${encodeURIComponent(syncCodeText())}`);
+  async publish() {
+    if (!state.generated && !confirm('還沒排班，團員會看到空的服事表。要發布嗎？')) return;
+    try {
+      await cloud({ op: 'publish', pub: buildPub() });
+      sync.pubAt = state.updatedAt || Date.now(); sync.pubAtTime = Date.now(); saveSync();
+      render(); toast('已發布，團員重新開啟就看得到');
+    } catch (e) {
+      alert(/op/.test(e.message) ? '同步程式是舊版，需要更新一次：到「設定」→「雲端同步」按「更新同步程式」，貼到 Apps Script 後，「部署」→「管理部署作業」→ 鉛筆 → 版本選「新版本」→ 部署。網址不變。' : '發布失敗：' + e.message);
+    }
   },
+  memberLink() {
+    const id = (sync.url.match(/\/s\/([\w-]+)\/exec/) || [])[1];
+    const base = location.hostname.endsWith('github.io') ? location.origin + location.pathname : 'https://rainy-xhy.github.io/worship-roster/';
+    copy(`青崇 vocal 服事表（團員版，不用登入）：\n${base}?v=${id}\n用 Safari 打開後，點下面的分享鈕 →「加入主畫面」，之後就像 App 一樣打開。`);
+  },
+  asMember() { sessionStorage.setItem('as-member', '1'); render(); window.scrollTo(0, 0); },
+  backLeader() { sessionStorage.removeItem('as-member'); render(); },
+  async leaderLogin() {
+    try {
+      const c = JSON.parse(decodeURIComponent(escape(atob($('#logincode').value.trim().replace(/^青崇同步[:：]/, '')))));
+      if (!c.u || !c.t) throw new Error('bad');
+      sync = { url: c.u, token: c.t, base: 0 }; saveSync();
+    } catch (e) { return alert('設定碼不對，請整段複製貼上'); }
+    localStorage.setItem(LEADER_KEY, '1');
+    await finishConnect();
+  },
+  leaderNew() { localStorage.setItem(LEADER_KEY, '1'); tab = 'data'; render(); },
+  syncScriptUpdate() { copy(syncScript(sync.token)); },
   syncCode() { copy('青崇同步：' + syncCodeText()); },
   syncOff() { if (!confirm('關閉這支手機的同步？雲端上的資料會保留。')) return; sync = null; saveSync(); render(); },
   useCloud() { if (pendingCloud) applyCloud(pendingCloud); },
@@ -984,6 +1107,7 @@ document.addEventListener('input', e => {
 
 document.addEventListener('change', async e => {
   const t = e.target;
+  if (t.id === 'me') { localStorage.setItem(ME_KEY, t.value); render(); }
   if (t.id === 'csv' && t.files[0]) loadTable(decode(await t.files[0].arrayBuffer()), t.files[0].name);
   if (t.id === 'restore' && t.files[0]) {
     try {
@@ -997,5 +1121,5 @@ document.addEventListener('change', async e => {
 });
 
 render();
-if (location.hash.startsWith('#join=')) joinFromLink(); else syncStart(true);
+syncStart(true); loadPub();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
