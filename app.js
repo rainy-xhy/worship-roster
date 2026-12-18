@@ -1,5 +1,5 @@
 const KEY = 'worship-roster-v1';
-const BUILD = 22;   // 每次發新版和 version.json、sw.js 一起加 1
+const BUILD = 23;   // 每次發新版和 version.json、sw.js 一起加 1
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const G = { M: '男', F: '女' };
@@ -337,15 +337,13 @@ function viewLogin() {
         <button class="btn stack" data-act="loginLoad">載入名單</button></details>`}`;
   } else if (L.step === 'pick') {
     body = `<h2>你是哪一位？</h2><p class="sub">有好幾位符合「${esc(L.input)}」，請點你自己。</p>
-      ${L.cands.map((p, i) => `<button class="member" data-act="loginPick" data-i="${i}"><span class="grow"><span class="name">${whoLabel(p)}</span></span><span class="go">›</span></button>`).join('')}
-      <button class="btn stack" data-act="loginBack">重新輸入</button>`;
+      ${L.cands.map((p, i) => `<button class="member" data-act="loginPick" data-i="${i}"><span class="grow"><span class="name">${whoLabel(p)}</span></span><span class="go">›</span></button>`).join('')}`;
   } else if (L.step === 'code') {
     body = `<h2>${esc(L.person.name)}，你是總召</h2>
       <p class="sub">第一次在這支手機登入，請貼上管理員私訊給你的「設定碼」。</p>
       <textarea id="logincode" placeholder="貼上設定碼"></textarea>
       ${L.err ? `<div class="warn">${esc(L.err)}</div>` : ''}
-      <button class="btn primary stack" data-act="loginCode">連線</button>
-      <button class="btn stack" data-act="loginBack">我不是 ${esc(L.person.name)}</button>`;
+      <button class="btn primary stack" data-act="loginCode">連線</button>`;
   } else {
     const has = !!((state.accounts || {})[L.person.id]);
     body = `<h2>${esc(L.person.name)}</h2>
@@ -353,10 +351,10 @@ function viewLogin() {
       <input id="lpw" type="password" placeholder="密碼" autocomplete="${has ? 'current-password' : 'new-password'}">
       ${has ? '' : '<input id="lpw2" type="password" placeholder="再輸入一次密碼" style="margin-top:8px" autocomplete="new-password">'}
       ${L.err ? `<div class="warn">${esc(L.err)}</div>` : ''}
-      <button class="btn primary stack" data-act="loginPw">${has ? '登入' : '設定密碼並登入'}</button>
-      <button class="btn stack" data-act="loginBack">我不是 ${esc(L.person.name)}</button>`;
+      <button class="btn primary stack" data-act="loginPw">${has ? '登入' : '設定密碼並登入'}</button>`;
   }
-  return head('vocal 服事表', '新竹靈糧堂 青崇敬拜團') + `<div class="card">${body}</div>`;
+  const back = L.step === 'name' ? '' : `<button class="back" data-act="loginBack" aria-label="返回上一頁"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>`;
+  return head('vocal 服事表', '新竹靈糧堂 青崇敬拜團') + `<div class="card">${back}${body}</div>`;
 }
 
 // 團員版：每個崗位一樣大。講員 → Vocal → 其他崗位（照總表順序）
