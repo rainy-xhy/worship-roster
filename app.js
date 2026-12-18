@@ -1,5 +1,5 @@
 const KEY = 'worship-roster-v1';
-const BUILD = 25;   // 每次發新版和 version.json、sw.js 一起加 1
+const BUILD = 26;   // 每次發新版和 version.json、sw.js 一起加 1
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const G = { M: '男', F: '女' };
@@ -331,7 +331,7 @@ function viewLogin() {
       <input id="lname" value="${esc(L.input)}" placeholder="姓名" autocomplete="off">
       ${L.err ? `<div class="warn">${esc(L.err)}</div>` : ''}
       <button class="btn primary stack" data-act="loginName">登入</button>
-      ${src ? '' : `<details><summary>我是總召／管理員</summary>
+      ${false ? '' : `<details><summary>我是總召／管理員</summary>
         <p class="sub">貼上管理員私訊給你的設定碼，就會載入名單。</p>
         <textarea id="logincode" placeholder="貼上設定碼"></textarea>
         <button class="btn stack" data-act="loginLoad">載入名單</button></details>`}`;
