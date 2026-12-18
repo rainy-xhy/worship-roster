@@ -1,5 +1,5 @@
 const KEY = 'worship-roster-v1';
-const BUILD = 27;   // 每次發新版和 version.json、sw.js 一起加 1
+const BUILD = 28;   // 每次發新版和 version.json、sw.js 一起加 1
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const G = { M: '男', F: '女' };
@@ -480,7 +480,8 @@ function viewTable() {
     const avg = team.length ? team.reduce((a, m) => a + lvl(m), 0) : '';
     const subs = subsFor(d);
     const pill = (s, i) => `<button class="pill" data-act="useSub" data-date="${d}" data-id="${s.member.id}"><i class="${s.member.gender}">${i + 1}</i>${esc(s.member.name)}${s.member.backup ? ' <span class="sub">補</span>' : ''}${s.distance === 1 ? ' <span class="sub">連週</span>' : ''}</button>`;
-    h += `<div class="card week ${d === next ? 'next' : ''}">
+    const iServe = !!ident && (team.some(m => m.id === ident.id) || exs.some(x => matchMember(x.name)));
+    h += `<div class="card week ${iServe ? 'mine' : ''}">
       <div class="week-head"><span class="cal"><i>${fromIso(d).getMonth() + 1} 月</i><b>${fromIso(d).getDate()}</b></span>
       <div class="grow"><span class="sub">週六青崇${d === next ? '・下一場' : ''}${(state.info[d] || {}).theme ? '・' + esc(state.info[d].theme) : ''}</span>${state.events[d] ? `<br><span class="event">${esc(state.events[d])}</span>` : ''}${avg ? `<span class="sub">${state.events[d] ? '　' : '・'}總分 ${avg}</span>` : ''}</div>
       <button class="mini ${state.locked[d] ? 'on' : ''}" data-act="lock" data-date="${d}">${state.locked[d] ? '已鎖定' : '鎖定'}</button></div>
@@ -1566,4 +1567,4 @@ function migrateCrew() {
 migrateCrew();
 render();
 syncStart(true); loadPub(); checkUpdate();
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
