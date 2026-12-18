@@ -1,5 +1,5 @@
 const KEY = 'worship-roster-v1';
-const BUILD = 21;   // 每次發新版和 version.json、sw.js 一起加 1
+const BUILD = 22;   // 每次發新版和 version.json、sw.js 一起加 1
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const G = { M: '男', F: '女' };
@@ -1017,8 +1017,27 @@ const actions = {
     const who = !leaderReal() ? '團員' : k === 'admin' ? '管理員' : k ? esc(roleName(k)) + ' 總召' : '總召';
     openSheet('目前登入', `<div class="member"><span class="avatar ${(isVocalLike(ident.id) || {}).gender || ''}">${esc([...ident.name].slice(-1)[0])}</span>
       <span class="grow"><span class="name">${esc(ident.name)}</span><br><span class="sub">${ident.group ? esc(ident.group) + '・' : ''}${who}</span></span></div>
+      ${leaderReal() && (state.accounts || {})[ident.id] ? `<button class="btn stack" data-act="changePw">改密碼</button>` : ''}
       <p class="sub">不是你的話，登出後重新輸入姓名。</p>
       <button class="btn danger stack" data-act="logout">登出</button>`);
+  },
+  changePw() {
+    openSheet('改密碼', `<label class="field">目前密碼<input id="pw0" type="password" autocomplete="current-password"></label>
+      <label class="field">新密碼（至少 4 個字）<input id="pw1" type="password" autocomplete="new-password"></label>
+      <label class="field">再輸入一次新密碼<input id="pw2" type="password" autocomplete="new-password"></label>
+      <p class="sub" id="pwerr" style="color:var(--danger,#b23a2e)"></p>
+      <button class="btn primary stack" data-act="savePw">儲存新密碼</button>`);
+  },
+  async savePw() {
+    const err = t => { $('#pwerr').textContent = t; }, acc = (state.accounts || {})[ident.id];
+    if (!acc) return err('找不到你的密碼紀錄');
+    if (await hashPw($('#pw0').value, acc.salt) !== acc.hash) return err('目前密碼不對');
+    const n = $('#pw1').value;
+    if (n.length < 4) return err('新密碼至少 4 個字');
+    if (n !== $('#pw2').value) return err('兩次輸入的新密碼不一樣');
+    const salt = randomToken().slice(0, 12);
+    state.accounts[ident.id] = { salt, hash: await hashPw(n, salt) };
+    save(); closeSheet(); toast('密碼已更新');
   },
   logout() { closeSheet(); ident = null; saveIdent(); sessionStorage.removeItem('as-member'); resetLogin(); render(); window.scrollTo(0, 0); },
   resetPw({ id }) {
