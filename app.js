@@ -77,7 +77,7 @@ function syncStatus() {
 function queuePush() {
   if (!syncOn()) return;
   clearTimeout(pushTimer);
-  pushTimer = setTimeout(() => push(), 2500);
+  pushTimer = setTimeout(() => push(), 600);
 }
 async function push(force) {
   if (!syncOn()) return;
@@ -88,7 +88,8 @@ async function push(force) {
     const j = await cloud({ op: 'put', baseAt: sync.base || 0, updatedAt: at, force: !!force, data: state });
     if (j.conflict) { syncBusy = false; return askConflict(j); }
     sync.base = j.updatedAt; sync.last = Date.now(); sync.error = ''; saveSync();
-  } catch (e) { sync.error = /fetch|network/i.test(e.message) ? '沒有網路' : e.message; saveSync(); }
+    toast('已存到雲端');
+  } catch (e) { sync.error = /fetch|network/i.test(e.message) ? '沒有網路' : e.message; saveSync(); toast('雲端沒存成：' + sync.error); }
   syncBusy = false;
   syncStatus();
 }
