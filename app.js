@@ -361,12 +361,29 @@ function viewData() {
     <button class="btn danger stack" data-act="reset">清除全部資料</button></div>`;
 }
 
+const syncCodeText = () => btoa(unescape(encodeURIComponent(JSON.stringify({ u: sync.url, t: sync.token }))));
+const standalone = () => navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+// 打開「邀請連結」時自動連線。在瀏覽器裡先保留連結，這樣「加到主畫面」的圖示第一次打開也會自動連線
+async function joinFromLink() {
+  const m = location.hash.match(/^#join=(.+)/);
+  if (!m) return;
+  const clear = () => history.replaceState(null, '', location.pathname + location.search);
+  if (syncOn()) { if (standalone()) clear(); return; }
+  let c;
+  try { c = JSON.parse(decodeURIComponent(escape(atob(decodeURIComponent(m[1]))))); if (!c.u || !c.t) throw 0; } catch (e) { clear(); return alert('邀請連結不完整，請向負責人重新索取'); }
+  if (!confirm('要連線到青崇服事表的雲端資料嗎？連線後這支手機的改動會和其他負責人共用。')) return clear();
+  sync = { url: c.u, token: c.t, base: 0 }; saveSync();
+  if (standalone()) clear();
+  await finishConnect();
+}
+
 function syncCard() {
   if (syncOn()) return `<div class="card"><h2>雲端同步</h2>
     <p class="sub" id="syncstat"></p>
     <p class="sub">所有改動會自動存到你 Google 雲端硬碟的「青崇服事表資料.json」，每天另存一份備份。換手機、或讓其他負責人一起用，都用同一份。</p>
     <button class="btn primary" data-act="syncNow">立即同步</button>
-    <button class="btn stack" data-act="syncCode">複製「設定碼」給另一支手機／另一位負責人</button>
+    <button class="btn green stack" data-act="syncInvite">複製「邀請連結」傳給其他負責人（點開就自動連線）</button>
+    <button class="btn stack" data-act="syncCode">改複製「設定碼」（手動貼上用）</button>
     <button class="btn danger stack" data-act="syncOff">關閉同步（雲端資料保留）</button></div>`;
   return `<div class="card"><h2>雲端同步（建議開啟）</h2>
     <p class="sub">資料現在只存在這支手機。開啟後，所有改動會自動存進你自己的 Google 雲端硬碟；換手機或多人共用都不用重打。更新程式版本也不會動到資料。</p>
@@ -600,7 +617,11 @@ const actions = {
     await finishConnect();
   },
   syncNow() { syncStart(); toast('同步中…'); },
-  syncCode() { copy('青崇同步：' + btoa(unescape(encodeURIComponent(JSON.stringify({ u: sync.url, t: sync.token }))))); },
+  syncInvite() {
+    const base = location.hostname.endsWith('github.io') ? location.href.split('#')[0] : 'https://rainy-xhy.github.io/worship-roster/';
+    copy(`平安！用這個連結打開青崇 vocal 服事表，會自動連上雲端資料（連結等於鑰匙，請不要轉貼到大群組）：\n${base}#join=${encodeURIComponent(syncCodeText())}`);
+  },
+  syncCode() { copy('青崇同步：' + syncCodeText()); },
   syncOff() { if (!confirm('關閉這支手機的同步？雲端上的資料會保留。')) return; sync = null; saveSync(); render(); },
   useCloud() { if (pendingCloud) applyCloud(pendingCloud); },
   async useLocal() { closeSheet(); await push(true); toast(sync.error ? '上傳失敗' : '已用這支手機的資料蓋掉雲端'); },
@@ -976,5 +997,5 @@ document.addEventListener('change', async e => {
 });
 
 render();
-syncStart(true);
+if (location.hash.startsWith('#join=')) joinFromLink(); else syncStart(true);
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
