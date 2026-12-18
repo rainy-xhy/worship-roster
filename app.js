@@ -1,5 +1,5 @@
 const KEY = 'worship-roster-v1';
-const BUILD = 26;   // 每次發新版和 version.json、sw.js 一起加 1
+const BUILD = 27;   // 每次發新版和 version.json、sw.js 一起加 1
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const G = { M: '男', F: '女' };
@@ -400,7 +400,7 @@ function viewMember() {
       <div class="grow"><span class="sub">週六青崇${w.d === (next || {}).d ? '・下一場' : ''}${isMine ? '・你服事：' + esc(roles(w).join('、')) : ''}${w.th ? '・' + esc(w.th) : ''}</span>${w.e ? `<br><span class="event">${esc(w.e)}</span>` : ''}${w.pr ? `<br><span class="sub">團練 ${esc(w.pr)}</span>` : ''}</div></div>
       ${posRows(w, me)}
       ${(w.g || []).length ? `<p class="songs"><b>歌曲</b>${w.g.map(([t, u]) => (/^https?:/.test(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>` : esc(t))).join('<i>・</i>')}</p>` : ''}
-      ${w.s.length ? `<p class="sub" style="margin:8px 0 0">備用：${esc(w.s.join('、'))}</p>` : ''}</div>`;
+</div>`;
   });
   h += `<p class="sub" style="text-align:center">${preview ? '' : `更新於 ${stamp(data.at)}　`}若要換班，請直接聯絡團長。</p>`;
   return h;
