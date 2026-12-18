@@ -1,5 +1,5 @@
 const KEY = 'worship-roster-v1';
-const BUILD = 20;   // 每次發新版和 version.json、sw.js 一起加 1
+const BUILD = 21;   // 每次發新版和 version.json、sw.js 一起加 1
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const G = { M: '男', F: '女' };
@@ -423,7 +423,13 @@ function render() {
   syncStatus();
 }
 
-const head = (title, sub) => `<header><div><small>青崇敬拜團</small><h1>${title}</h1><p>${sub}</p></div><span class="pals">${Art.pals()}</span></header>`;
+const acctBtn = () => {
+  if (!ident) return '';
+  const p = isVocalLike(ident.id);
+  return `<button class="acct" data-act="acctMenu" aria-label="登入帳號：${esc(ident.name)}"><span class="avatar ${p ? p.gender || '' : ''}">${esc([...ident.name].slice(-1)[0] || '?')}</span></button>`;
+};
+const isVocalLike = id => { try { return person(id); } catch (e) { return null; } };
+const head = (title, sub) => `<header><div><small>青崇敬拜團</small><h1>${title}</h1><p>${sub}</p></div><span class="pals">${Art.pals()}</span>${acctBtn()}</header>`;
 const FOOTER = aboutHtml() + '<footer><span>新竹靈糧堂</span><span>青崇敬拜團專用</span></footer>';
 const season = () => state.dates.length ? `${state.start.slice(0, 4)} 年 ${md(state.dates[0])} – ${md(state.dates[state.dates.length - 1])}・${state.dates.length} 週` : '尚未設定日期';
 const avatar = m => `<span class="avatar ${m.gender || ''}">${esc([...m.name].slice(-1)[0] || '?')}</span>`;
@@ -1006,7 +1012,15 @@ const actions = {
     ident = { id, name: login.person.name, group: (p && p.group) || login.person.group || '', kind: 'leader' }; saveIdent();
     resetLogin(); tab = 'table'; render();
   },
-  logout() { ident = null; saveIdent(); sessionStorage.removeItem('as-member'); resetLogin(); render(); window.scrollTo(0, 0); },
+  acctMenu() {
+    const k = leaderReal() ? leaderOf(ident.id) : '';
+    const who = !leaderReal() ? '團員' : k === 'admin' ? '管理員' : k ? esc(roleName(k)) + ' 總召' : '總召';
+    openSheet('目前登入', `<div class="member"><span class="avatar ${(isVocalLike(ident.id) || {}).gender || ''}">${esc([...ident.name].slice(-1)[0])}</span>
+      <span class="grow"><span class="name">${esc(ident.name)}</span><br><span class="sub">${ident.group ? esc(ident.group) + '・' : ''}${who}</span></span></div>
+      <p class="sub">不是你的話，登出後重新輸入姓名。</p>
+      <button class="btn danger stack" data-act="logout">登出</button>`);
+  },
+  logout() { closeSheet(); ident = null; saveIdent(); sessionStorage.removeItem('as-member'); resetLogin(); render(); window.scrollTo(0, 0); },
   resetPw({ id }) {
     if (!confirm('重設這位的密碼？他下次登入時要重新設定。')) return;
     delete state.accounts[id]; save(); toast('已重設');

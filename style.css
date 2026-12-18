@@ -15,7 +15,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 button{border:0;background:none;padding:0;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 button:active{transform:scale(.97);opacity:.85}
 
-header{display:flex;align-items:flex-end;gap:8px;margin:8px 0 16px;padding:6px 4px 12px;border-bottom:3px solid var(--leaf)}
+header{position:relative;display:flex;align-items:flex-end;gap:8px;margin:8px 0 16px;padding:6px 4px 12px;border-bottom:3px solid var(--leaf)}
 header div{flex:1;min-width:0}
 header small{display:block;font-size:14px;font-weight:700;color:var(--leaf);letter-spacing:1px}
 header h1{margin:0;font-size:27px;line-height:1.35}
@@ -207,3 +207,5 @@ header .leg{animation:none}
 @keyframes shine{to{filter:drop-shadow(0 0 20px rgba(255,205,90,1))}}
 .road .rider img,.road .rider svg{display:block;height:100%;width:auto}
 .c4{background:#f1e4c8;border-radius:6px}
+.acct{position:absolute;top:2px;right:2px;padding:0;border-radius:50%;box-shadow:0 0 0 3px var(--bg),0 0 0 4.500px var(--line)}
+.acct .avatar{width:34px;height:34px}
