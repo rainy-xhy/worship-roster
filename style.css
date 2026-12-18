@@ -173,3 +173,10 @@ header .leg{animation:none}
 .withs .prefer b{color:#4d7449}.withs .need b{color:#a8321f}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .log p{margin:4px 0;font-size:13px;color:var(--sub)}
+.about .logo{display:block;height:34px;margin:0 auto 6px}
+.socials{display:flex;justify-content:center;gap:14px;margin:4px 0 14px}
+.soc{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;box-shadow:0 2px 6px rgba(80,50,20,.18)}
+.soc svg{width:26px;height:26px}
+.links{display:flex;flex-direction:column;gap:6px;margin:0 0 12px}
+.about .links a{display:flex;justify-content:space-between;align-items:center;min-height:44px;padding:0 16px;border-radius:14px;background:var(--card);color:var(--ink);font-size:15px;font-weight:600;text-align:left}
+.links span{color:var(--sub);font-size:20px}

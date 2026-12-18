@@ -456,13 +456,35 @@ const actions = {
     if (!m) return alert('網址不對，請貼上 Google 試算表的網址（docs.google.com/spreadsheets/d/…）');
     const gid = (url.match(/[#&?]gid=(\d+)/) || [])[1];
     state.sheetUrl = url; save();
+    // 先用 fetch；被擋的話改用 script 標籤（JSONP）再試一次
+    const base = `https://docs.google.com/spreadsheets/d/${m[1]}/gviz/tq?${gid ? 'gid=' + gid + '&' : ''}`;
+    let why = '';
     try {
-      const r = await fetch(`https://docs.google.com/spreadsheets/d/${m[1]}/gviz/tq?tqx=out:csv${gid ? '&gid=' + gid : ''}`);
-      if (!r.ok) throw new Error(r.status);
+      const r = await fetch(base + 'tqx=out:csv');
+      if (!r.ok) throw new Error('HTTP ' + r.status);
       const text = await r.text();
-      if (/^\s*<(!doctype|html)/i.test(text)) throw new Error('login');
-      loadTable(text, '試算表');
-    } catch (e) { alert('讀不到這份試算表。請確認共用設定是「知道連結的任何人」可檢視，或改用下載 CSV／貼上內容。'); }
+      if (/^\s*<(!doctype|html)/i.test(text)) throw new Error('需要登入');
+      return loadTable(text, '試算表');
+    } catch (e) { why = String(e.message || e); }
+    try {
+      const data = await new Promise((ok, no) => {
+        const cb = '__gv' + Date.now(), tag = document.createElement('script');
+        const done = () => { delete window[cb]; tag.remove(); };
+        window[cb] = d => { done(); ok(d); };
+        tag.onerror = () => { done(); no(new Error('載入失敗')); };
+        setTimeout(() => { if (window[cb]) { done(); no(new Error('逾時')); } }, 10000);
+        tag.src = base + `tqx=out:json;responseHandler:${cb}`;
+        document.head.append(tag);
+      });
+      if (data.status !== 'ok') throw new Error((data.errors && data.errors[0] && data.errors[0].detailed_message) || '沒有權限');
+      const cell = c => (c ? (c.f != null ? c.f : c.v != null ? c.v : '') : '');
+      const esc2 = v => '"' + String(v).replace(/"/g, '""') + '"';
+      const lines = [data.table.cols.map(c => esc2(c.label || c.id)).join(',')]
+        .concat(data.table.rows.map(r => data.table.cols.map((_, i) => esc2(cell(r.c[i]))).join(',')));
+      return loadTable(lines.join('\n'), '試算表');
+    } catch (e) {
+      alert(`讀不到這份試算表（${why}／${e.message}）。\n請確認試算表「共用」是「知道連結的任何人」可檢視；或改用上面「檔案／貼上」：試算表選單 檔案 → 下載 → CSV。`);
+    }
   },
   importExtras() {
     const { entries, unknown } = Importer.parseExtras($('#extratext').value, state.dates);
