@@ -1,4 +1,5 @@
 const KEY = 'worship-roster-v1';
+const BUILD = 20;   // 每次發新版和 version.json、sw.js 一起加 1
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const G = { M: '男', F: '女' };
@@ -116,8 +117,8 @@ async function syncStart(first) {
     const j = await cloud({ op: 'get' });
     const base = sync.base || 0;
     if (!j.data) return push(true);
-    if (first) {
-      if (!state.members.length) return applyCloud(j);
+    if (first && !base) {
+      if (!hasLocalData()) return applyCloud(j);
       return j.updatedAt === state.updatedAt ? (sync.base = j.updatedAt, saveSync(), syncStatus()) : askConflict(j);
     }
     if (j.updatedAt > base) {
@@ -235,6 +236,7 @@ function tally(m) {
 const ICONS = {
   table: '<rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
   people: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c.5-4 3-6 6-6s5.500 2 6 6M16 5a3.500 3.500 0 010 6.500M17.500 14.500c2 .8 3.200 2.700 3.500 5.500"/>',
+  preview: '<path d="M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="3"/>',
   data: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/>'
 };
 
@@ -372,11 +374,13 @@ function posRows(w, me) {
 
 function viewMember() {
   const preview = leaderReal();
+  const inTab = preview && tab === 'preview';
   const me0 = ident ? ident.name : '';
   const data = preview ? buildPub() : pub;
   let h = head('vocal 服事表', data && data.weeks.length ? `${data.start.slice(0, 4)} 年 ${md(data.weeks[0].d)} – ${md(data.weeks[data.weeks.length - 1].d)}` : '團員版');
-  h += `<p class="sub" style="margin:0 4px 10px">登入：<b>${esc(me0)}</b>${ident.group ? '（' + esc(ident.group) + '）' : ''}　<button class="mini" data-act="logout">不是我／登出</button></p>`;
-  if (preview) h += `<div class="ok">預覽中：這是團員看到的樣子 <button class="mini" data-act="backLeader">回到團長版</button></div>`;
+  if (!inTab) h += `<p class="sub" style="margin:0 4px 10px">登入：<b>${esc(me0)}</b>${ident.group ? '（' + esc(ident.group) + '）' : ''}　<button class="mini" data-act="logout">不是我／登出</button></p>`;
+  if (inTab) h += `<div class="ok">預覽：這是團員看到的樣子（用你目前的資料即時顯示，按「發布給團員」團員才會看到）</div>`;
+  else if (preview) h += `<div class="ok">預覽中：這是團員看到的樣子 <button class="mini" data-act="backLeader">回到團長版</button></div>`;
   if (!data) return h + `<div class="card sub">${pubState === 'offline' ? '讀不到服事表，請確認網路後重新開啟。' : pubState === 'empty' ? '團長還沒有發布服事表，請稍後再看。' : '讀取中…'}</div>` + '';
   const all = [...new Set(data.weeks.flatMap(w => w.t.concat(w.s, w.x.map(y => y[1]))))];
   // 同一個人在不同表上可能寫全名或只寫名字：留全名
@@ -411,11 +415,11 @@ function render() {
     $('#main').innerHTML = (ident ? viewMember() : viewLogin()) + FOOTER;
     return;
   }
-  $('#nav').innerHTML = [['table', '服事表'], ['people', '同工'], ['data', '設定']]
+  $('#nav').innerHTML = [['table', '服事表'], ['people', '同工'], ['preview', '預覽'], ['data', '設定']]
     .map(([k, t]) => `<button data-act="tab" data-v="${k}" class="${tab === k ? 'on' : ''}"><svg viewBox="0 0 24 24">${ICONS[k]}</svg>${t}</button>`).join('');
   $('#main').className = animate ? 'enter' : '';
   animate = false;
-  $('#main').innerHTML = { table: viewTable, people: viewPeople, data: viewData }[tab]() + FOOTER;
+  $('#main').innerHTML = { table: viewTable, people: viewPeople, preview: viewMember, data: viewData }[tab]() + FOOTER;
   syncStatus();
 }
 
@@ -449,7 +453,7 @@ function viewTable() {
     <p class="sub">${sync.pubAt ? `上次發布 ${stamp(sync.pubAtTime)}${(state.updatedAt || 0) > sync.pubAt ? '，<b>之後有改動還沒發布</b>' : '，已是最新'}` : '還沒發布過，團員目前看不到。'}</p>
     <button class="btn primary" data-act="publish">發布給團員</button>
     <button class="btn stack" data-act="memberLink">複製團員連結（貼到團員群組）</button>
-    <button class="btn stack" data-act="asMember">預覽團員看到的畫面</button></div>`
+    <button class="btn stack" data-act="tab" data-v="preview">預覽團員看到的畫面</button></div>`
     : `<div class="card"><p class="sub">想讓團員用手機看服事表：到「設定」開啟雲端同步，就能「發布給團員」。團員不用登入。</p></div>`;
   const count = Scheduler.countServices(state.schedule, state.dates);
   const max = Math.max(1, ...Object.values(count));
@@ -1493,6 +1497,42 @@ document.addEventListener('change', async e => {
   }
 });
 
+// 有新版本就自動更新：一打開、或切回 App 時檢查
+async function checkUpdate() {
+  try {
+    const j = await (await fetch('version.json?t=' + Date.now(), { cache: 'no-store' })).json();
+    if (j.build > BUILD && sessionStorage.getItem('reloaded-for') !== String(j.build)) {
+      sessionStorage.setItem('reloaded-for', String(j.build));
+      toast('有新版本，更新中…');
+      if (window.caches) (await caches.keys()).forEach(k => caches.delete(k));
+      const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+      if (reg) await reg.update();
+      setTimeout(() => location.reload(), 700);
+    }
+  } catch (e) { /* 沒網路就算了 */ }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+
+// 舊版匯入過其他位置服事表、但還沒建立同工名單時，補建一次
+function migrateCrew() {
+  if (state.crewMigrated) return;
+  const entries = Object.values(state.extra || {}).flat().filter(x => x.role !== '講員');
+  if (!entries.length) return;
+  {
+    state.crew ||= [];
+    entries.forEach(x => {
+      const pos = positionOf(x.role);
+      if (!(state.roleOrder ||= []).includes(pos)) state.roleOrder.push(pos);
+      let p = matchPerson(x.name);
+      if (!p) { p = { id: newId(), name: x.name, gender: '', group: '', roles: [], pos: {} }; state.crew.push(p); }
+      p.roles ||= [];
+      if (!p.roles.includes(pos)) p.roles.push(pos);
+    });
+  }
+  state.crewMigrated = true;
+  save();
+}
+migrateCrew();
 render();
-syncStart(true); loadPub();
+syncStart(true); loadPub(); checkUpdate();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
