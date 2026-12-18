@@ -1,5 +1,6 @@
 # 真實名單與備份不可上傳
 *.json
+!version.json
 !manifest.json
 *.csv
 !示範資料/*.csv

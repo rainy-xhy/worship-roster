@@ -1,5 +1,5 @@
 const KEY = 'worship-roster-v1';
-const BUILD = 23;   // 每次發新版和 version.json、sw.js 一起加 1
+const BUILD = 24;   // 每次發新版和 version.json、sw.js 一起加 1
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const G = { M: '男', F: '女' };
@@ -327,7 +327,7 @@ function viewLogin() {
   let body;
   if (L.step === 'name') {
     body = `<h2>請輸入你的姓名</h2>
-      ${src ? '' : `<div class="warn">${viewId() ? (pubState === 'offline' ? '讀不到名單，請確認網路後重新開啟。' : pubState === 'empty' ? '團長還沒有發布名單，請稍後再試。' : '讀取名單中…') : '這支手機還沒有名單。團員請向團長索取連結；總召請展開下面「我是總召／管理員」。'}</div>`}
+      ${src ? '' : `<div class="warn">${viewId() ? (pubState === 'offline' ? '讀不到名單，請確認網路後重新開啟。' : pubState === 'empty' ? '團長還沒有發布名單，請稍後再試。' : '讀取名單中…') : '請用團長給你的連結開啟這個 App。'}</div>`}
       <input id="lname" value="${esc(L.input)}" placeholder="姓名" autocomplete="off">
       ${L.err ? `<div class="warn">${esc(L.err)}</div>` : ''}
       <button class="btn primary stack" data-act="loginName">登入</button>
@@ -955,7 +955,7 @@ const actions = {
     login.err = '';
     const r = lookup(login.input);
     if (!login.input) login.err = '請輸入姓名';
-    else if (!r) login.err = '這支手機還讀不到名單。團員請用團長給的連結；總召請展開「我是總召／管理員」。';
+    else if (!r) login.err = '請用團長給你的連結開啟這個 App。';
     else if (!r || !r.list.length) login.err = `找不到「${login.input}」。請輸入全名；還是找不到請聯絡團長。`;
     if (login.err) return render();
     if (r.sure) return actions.loginChoose(r.list[0]);
